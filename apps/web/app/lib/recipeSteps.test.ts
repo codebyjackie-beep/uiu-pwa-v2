@@ -33,7 +33,13 @@ check(
 );
 check("object {text}", normalizeSteps([{ text: "Bake 10 min." }]), ["Bake 10 min."]);
 check("object {instruction}", normalizeSteps([{ instruction: "Serve." }]), ["Serve."]);
-check("object key order name > text > instruction", normalizeSteps([{ instruction: "c", text: "b", name: "a" }]), ["a"]);
+// Shared rules (@uiu/shared): long-text keys win over `name` (often only a label).
+check("object key order text > instruction > name", normalizeSteps([{ instruction: "c", text: "b", name: "a" }]), ["b"]);
+check("object {name label, text} → text wins", normalizeSteps([{ name: "Preheat", text: "Set the oven to 190C." }]), [
+  "Set the oven to 190C.",
+]);
+check("object {step}", normalizeSteps([{ step: "Rinse." }]), ["Rinse."]);
+check("object {description}", normalizeSteps([{ description: "Serve." }]), ["Serve."]);
 check("object empty name falls through to text", normalizeSteps([{ name: "  ", text: "Use text." }]), ["Use text."]);
 check("object non-string name falls through", normalizeSteps([{ name: 5, instruction: "Ok." }]), ["Ok."]);
 check("object with no usable key dropped", normalizeSteps([{ quantity: 1, unit: "step" }]), []);
@@ -41,8 +47,8 @@ check("object with no usable key dropped", normalizeSteps([{ quantity: 1, unit: 
 // Mixed.
 check(
   "mixed strings / objects / junk",
-  normalizeSteps(["One.", { name: "Two." }, 3, null, undefined, true, ["nested"], "", "   ", { text: "Three." }]),
-  ["One.", "Two.", "Three."],
+  normalizeSteps(["One.", { name: "Two." }, 3, null, undefined, true, ["nested"], "", "   ", NaN, { text: "Three." }]),
+  ["One.", "Two.", "3", "Three."], // finite number → String(); NaN dropped
 );
 
 // Empty / null / non-array.
