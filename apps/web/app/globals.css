@@ -26,8 +26,29 @@
 
   --radius: 20px;
   --space: 16px;
-  --font: "Inter Variable", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font: "Inter Variable", "Inter Fallback Arial", "Inter Fallback Roboto", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   --font-display: "Fraunces Variable", Georgia, serif;
+}
+
+/* CLS (PageSpeed 2026-11-28): text sized in the fallback font re-flowed when Inter arrived (font-display: swap),
+   e.g. price pills 26px -> 23px tall. These faces are local Arial / Roboto scaled to Inter's metrics, so the
+   swap no longer changes line heights. Values: @capsizecss/metrics 4.5.0 (same formula as next/font). */
+@font-face {
+  font-family: "Inter Fallback Arial";
+  src: local("Arial"), local("ArialMT");
+  size-adjust: 107.12%;
+  ascent-override: 90.44%;
+  descent-override: 22.52%;
+  line-gap-override: 0%;
+}
+
+@font-face {
+  font-family: "Inter Fallback Roboto";
+  src: local("Roboto"), local("Roboto-Regular");
+  size-adjust: 107.35%;
+  ascent-override: 90.24%;
+  descent-override: 22.47%;
+  line-gap-override: 0%;
 }
 
 /* Welcome page (/how-it-works) keeps its original look — excluded from the refresh. */
@@ -5137,6 +5158,11 @@ a.wizard-primary-button {
   border-bottom: 1px solid var(--uiu-border);
 }
 
+/* Reserved space while Clerk loads (CLS): same height as the real banner, not shown. */
+.guest-banner--pending {
+  visibility: hidden;
+}
+
 .guest-banner__text {
   flex: 1;
   margin: 0;
@@ -5614,6 +5640,12 @@ a.wizard-primary-button {
   font-weight: 700;
   font-size: 15px;
   text-decoration: none;
+}
+
+/* Reserved space while Clerk loads (CLS): same box as the real button, not shown or clickable. */
+.app-header__signup--pending {
+  visibility: hidden;
+  pointer-events: none;
 }
 
 /* ---------- Fridge Impact + use-it-up (research_rminder_competitors.md #1/#2) ---------- */

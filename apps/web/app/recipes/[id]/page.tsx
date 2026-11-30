@@ -167,8 +167,17 @@ export default async function RecipeDetailPage({ params, searchParams }: { param
         <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: serializeJsonLd(jsonLd) }} />
       ) : null}
       {recipe.imageUrl ? (
+        // LCP element on recipe pages (PageSpeed 2026-11-28): fetch it first. Size is fixed by CSS (180px tall).
         // eslint-disable-next-line @next/next/no-img-element
-        <img className="recipe-detail__image" src={recipe.imageUrl} alt={recipe.title} />
+        <img
+          className="recipe-detail__image"
+          src={recipe.imageUrl}
+          alt={recipe.title}
+          width={640}
+          height={180}
+          fetchPriority="high"
+          decoding="async"
+        />
       ) : (
         <div className="recipe-detail__image" />
       )}

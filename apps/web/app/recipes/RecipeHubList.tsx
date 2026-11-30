@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { preload } from "react-dom";
 import { recipePath } from "../lib/recipeSlug";
 import { recipePerServingPrice, type RecipeListItem } from "@uiu/shared";
 import { CoveragePrice } from "../components/CoveragePrice";
@@ -11,6 +12,7 @@ import type { HubNavGroup } from "../lib/recipeHub";
  * minus the favourite button (that needs client state) — so the whole list is in the SSR HTML for crawlers.
  */
 export function RecipeHubList({ recipes }: { recipes: RecipeListItem[] }) {
+  preloadLcpImage(recipes[0]?.imageUrl);
   return (
     <div className="recipe-list">
       {recipes.map((recipe, index) => {
@@ -61,6 +63,15 @@ export function RecipeHubList({ recipes }: { recipes: RecipeListItem[] }) {
       })}
     </div>
   );
+}
+
+/**
+ * PageSpeed 2026-11-28 "LCP request discovery": the first card image is the LCP element on phones, but the browser
+ * only finds it deep in the body. A <link rel="preload"> in <head> (React hoists it) starts the image host
+ * connection and download straight away. Same URL as the card's <img>, so it is fetched once.
+ */
+export function preloadLcpImage(imageUrl: string | null | undefined): void {
+  if (imageUrl) preload(cardImageUrl(imageUrl), { as: "image", fetchPriority: "high" });
 }
 
 /** Rows of hub links (chips). Renders nothing when there are no live hubs. */

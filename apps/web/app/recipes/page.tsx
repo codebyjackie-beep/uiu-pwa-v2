@@ -4,7 +4,7 @@ import { Suspense } from "react";
 import RecipesBrowser from "./RecipesBrowser";
 import { pickRandom, RANDOM_BROWSE_SIZE, toBrowseRecipe } from "../lib/recipeBrowse";
 import { FridgeMatches } from "./FridgeMatches";
-import { RecipeHubNav } from "./RecipeHubList";
+import { preloadLcpImage, RecipeHubNav } from "./RecipeHubList";
 import { hubNavGroups } from "../lib/recipeHubRegistry";
 import { toHubRecipes } from "../lib/hubPricing";
 
@@ -32,6 +32,8 @@ export default async function RecipesPage() {
   const items = all.items.map(toBrowseRecipe);
   // Picked per request on the server so the first paint already shows the final 10 (see RecipesBrowser).
   const initialRandom = pickRandom(items, RANDOM_BROWSE_SIZE);
+  // First card image = LCP on phones; preload it from <head> (see preloadLcpImage).
+  preloadLcpImage(initialRandom[0]?.imageUrl);
 
   return (
     <div className="recipes-page">
