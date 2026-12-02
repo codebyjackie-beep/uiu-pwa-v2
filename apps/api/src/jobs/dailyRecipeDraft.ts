@@ -19,6 +19,7 @@ import {
   readDraftState,
   savePendingQueue,
   selectPriorityGapTargets,
+  stripDairyFreeTagIfDairy,
   ROTATION_CUISINES,
   ROTATION_DIETS,
   type DraftQueue,
@@ -37,7 +38,7 @@ import {
   SubrequestBudget,
   type DraftRunStats,
 } from "./dailyRecipeDraftOutcome";
-import { fetchSpoonacularIdeas, toSpoonacularDiet, type SpoonacularEnv } from "../services/spoonacular";
+import { fetchSpoonacularIdeas, toSpoonacularDiet, toSpoonacularIntolerances, type SpoonacularEnv } from "../services/spoonacular";
 import { draftRecipe, type OpenRouterEnv } from "../services/openrouter";
 import { cleanCanonicalNamesForPrompt, sanitizeRecipeText } from "../services/recipeTextSanitize";
 import { buildAliasIndex, resolve } from "../services/ingredientResolver";
@@ -92,12 +93,13 @@ export interface DailyRecipeDraftSummary {
  */
 const DEFAULT_DRAFTS_PER_DAY = 20;
 
-function ideaQuery(spec: IdeaSpec): { query: string; diet?: string; cuisine?: string } {
+function ideaQuery(spec: IdeaSpec): { query: string; diet?: string; intolerances?: string; cuisine?: string } {
+  // `diet` filter only for documented Spoonacular diets; "dairy free" goes in `intolerances` instead.
+  // The word stays in the free-text query either way.
   if (spec.kind === "gap") {
-    return { query: `${spec.slot} ${spec.dietary}`.trim(), diet: toSpoonacularDiet(spec.dietary) };
+    return { query: `${spec.slot} ${spec.dietary}`.trim(), diet: toSpoonacularDiet(spec.dietary), intolerances: toSpoonacularIntolerances(spec.dietary) };
   }
-  // `diet` filter only for documented Spoonacular diets; the word stays in the free-text query either way.
-  return { query: `${spec.cuisine} ${spec.diet}`.trim(), diet: toSpoonacularDiet(spec.diet), cuisine: spec.cuisine };
+  return { query: `${spec.cuisine} ${spec.diet}`.trim(), diet: toSpoonacularDiet(spec.diet), intolerances: toSpoonacularIntolerances(spec.diet), cuisine: spec.cuisine };
 }
 
 export async function dailyRecipeDraft(env: DailyRecipeDraftEnv, dryRun = false): Promise<DailyRecipeDraftSummary> {
@@ -200,8 +202,10 @@ export async function dailyRecipeDraft(env: DailyRecipeDraftEnv, dryRun = false)
     let drafted: Awaited<ReturnType<typeof draftRecipe>> | null = null;
 
     const MAX_ATTEMPTS = 3;
-    let emptyAtAttempt: number | null = null; // see ideaOffset: an empty page sends later attempts back to offset 0
+    let emptyAtAttempt: number | null = null; // see ideaOffset: after an empty page only unread earlier pages are tried
     for (let attempt = 0; attempt < MAX_ATTEMPTS && !drafted; attempt++) {
+      const offset = ideaOffset({ day, specIndex: i, attempt, emptyAtAttempt });
+      if (offset === null) break; // no unread page left for this query: don't re-fetch a page already seen
       if (!budget.canAttempt()) {
         stats.budgetExhausted = true;
         break;
@@ -215,7 +219,6 @@ export async function dailyRecipeDraft(env: DailyRecipeDraftEnv, dryRun = false)
       try {
         const q = ideaQuery(spec);
         budget.charge(SPOONACULAR_COST);
-        const offset = ideaOffset({ day, specIndex: i, attempt, emptyAtAttempt });
         const ideas = await fetchSpoonacularIdeas(env, { ...q, number: IDEA_PAGE_SIZE, offset });
         for (const candidate of ideas) {
           const match = findTitleMatch(candidate.title, usedTitlesThisRun);
@@ -228,7 +231,6 @@ export async function dailyRecipeDraft(env: DailyRecipeDraftEnv, dryRun = false)
         }
         if (ideas.length === 0) {
           stats.emptyIdeaBatches += 1;
-          if (offset === 0) break; // nothing at all for this query: later pages are empty too, save the calls
           if (emptyAtAttempt === null) emptyAtAttempt = attempt;
         }
         if (!idea && ideas.length > 0 && attempt === MAX_ATTEMPTS - 1) idea = ideas[0]!; // last attempt: best-effort fallback, still logged as a real inspiration
@@ -261,7 +263,13 @@ export async function dailyRecipeDraft(env: DailyRecipeDraftEnv, dryRun = false)
           console.log("[uiu-api] draft skip (placeholder):", JSON.stringify({ candidate: rawCandidate.title, placeholders: sanitized.unknownPlaceholders }));
           continue; // substitute another idea next attempt
         }
-        const candidate = sanitized.recipe;
+        // Food safety: a "dairy-free" tag only comes from the model. Strip it when an ingredient
+        // looks like dairy (same keyword list as the Meal Planner allergen filter; false strips are OK).
+        const dairyCheck = stripDairyFreeTagIfDairy(sanitized.recipe);
+        if (dairyCheck.stripped) {
+          console.log("[uiu-api] dairy-free tag removed:", JSON.stringify({ candidate: sanitized.recipe.title, matched: dairyCheck.matched }));
+        }
+        const candidate = dairyCheck.recipe;
         const draftedMatch = findTitleMatch(candidate.title, usedTitlesThisRun);
         if (draftedMatch) {
           stats.draftSkips[draftedMatch.rule] += 1;

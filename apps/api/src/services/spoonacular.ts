@@ -25,6 +25,8 @@ function stripHtml(s: string): string {
 export interface SpoonacularQuery {
   query: string;
   diet?: string;
+  /** complexSearch `intolerances` (documented values, e.g. "dairy"); same call, no extra request. */
+  intolerances?: string;
   cuisine?: string;
   number?: number;
   offset?: number;
@@ -51,6 +53,13 @@ export function toSpoonacularDiet(diet: string | undefined): string | undefined 
   return SPOONACULAR_DIETS.has(hyphenated) ? hyphenated : undefined;
 }
 
+/** Documented complexSearch `intolerances` value for our diet words: "dairy free" -> "dairy"; otherwise undefined. */
+export function toSpoonacularIntolerances(diet: string | undefined): string | undefined {
+  if (!diet) return undefined;
+  const key = diet.toLowerCase().replace(/-/g, " ").replace(/\s+/g, " ").trim();
+  return key === "dairy free" ? "dairy" : undefined;
+}
+
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
@@ -66,6 +75,7 @@ export async function fetchSpoonacularIdeas(env: SpoonacularEnv, q: SpoonacularQ
   const url = new URL(`https://${env.RAPIDAPI_HOST}/recipes/complexSearch`);
   url.searchParams.set("query", q.query);
   if (q.diet) url.searchParams.set("diet", q.diet);
+  if (q.intolerances) url.searchParams.set("intolerances", q.intolerances);
   if (q.cuisine) url.searchParams.set("cuisine", q.cuisine);
   url.searchParams.set("number", String(q.number ?? 5));
   if (q.offset) url.searchParams.set("offset", String(q.offset));

@@ -8,7 +8,7 @@
 import type { SimilarityRecipe } from "@uiu/shared";
 import type { Document } from "mongodb";
 import type { GapMatrixCell, GapTarget, MealSlot } from "@uiu/shared";
-import { DIETARY_FILTERS, SLOT_ORDER, type PoolRecipe } from "./mealPlanGenerator";
+import { ALLERGEN_KEYWORDS, DIETARY_FILTERS, SLOT_ORDER, type PoolRecipe } from "./mealPlanGenerator";
 import { withDb, type DbEnv } from "../db";
 
 const DIETARY_KEYS = Object.keys(DIETARY_FILTERS);
@@ -175,14 +175,13 @@ export function advanceRotation(
 
 /**
  * Builds today's 20 idea specs: up to 5 gap-target specs (1 per priority
- * combo, front-sliced deterministically when ties push the priority list
- * past 5) + the remainder (always 15, since the gap quota never exceeds 5)
- * from general cuisine x diet rotation, cycling lastCuisineIndex/lastDietIndex
- * forward within the call so consecutive specs in the same run don't repeat
- * the same combo.
+ * combo, taken cyclically from a day-rotated start in the priority list) + the
+ * remainder (always 15, since the gap quota never exceeds 5) from general
+ * cuisine x diet rotation, stepping cuisine +7 / diet +1 per spec within the
+ * call so specs in the same run don't repeat the same combo.
  *
- * The persisted resume pointer (nextState) advances by exactly +1 (mod
- * length) per *call*, independent of rotationCount — NOT by however many
+ * The persisted cuisine pointer (nextState.lastCuisineIndex) advances by exactly +1 (mod
+ * length) per *call*, independent of rotationCount (the diet pointer follows the odometer rule below) — NOT by however many
  * times the in-call loop incremented it. Confirmed live 2026-07-31:
  * rotationCount (15) happened to equal ROTATION_CUISINES.length (15), so
  * advancing the persisted index by the loop's own running total meant
@@ -234,6 +233,30 @@ export function buildIdeaSpecs(
     nextState: { ...state, lastCuisineIndex: nextCuisineIdx, lastDietIndex: nextDietIdx },
     draftedTargets,
   };
+}
+
+// ---------------------------------------------------------------------------
+// Dairy-free tag guard (food safety): zero subrequests, runs on every new draft.
+// ---------------------------------------------------------------------------
+
+function isDairyFreeTag(tag: string): boolean {
+  return tag.toLowerCase().replace(/[-_]/g, " ").replace(/\s+/g, " ").trim() === "dairy free";
+}
+
+/**
+ * Removes any "dairy-free" tag when an ingredient name contains a milk keyword from
+ * ALLERGEN_KEYWORDS.milk (substring match, so "coconut milk" / "peanut butter" also strip it —
+ * a missing tag is far less harmful than a wrong one). Other tags and the recipe are unchanged.
+ */
+export function stripDairyFreeTagIfDairy<T extends { tags: string[]; ingredients: Array<{ name: string }> }>(
+  recipe: T,
+): { recipe: T; stripped: boolean; matched: string[] } {
+  if (!recipe.tags.some(isDairyFreeTag)) return { recipe, stripped: false, matched: [] };
+  const matched = recipe.ingredients
+    .map((g) => g.name)
+    .filter((name) => ALLERGEN_KEYWORDS.milk.some((k) => name.toLowerCase().includes(k)));
+  if (matched.length === 0) return { recipe, stripped: false, matched: [] };
+  return { recipe: { ...recipe, tags: recipe.tags.filter((t) => !isDairyFreeTag(t)) }, stripped: true, matched };
 }
 
 // ---------------------------------------------------------------------------

@@ -138,7 +138,8 @@ export function refillCount(args: { target: number; created: number; roundsDone:
 // ---------------------------------------------------------------------------
 // Spoonacular paging (2026-12): offset used to be attempt * 5, so every query read the same
 // first 3 pages every day. The start page now moves with the day (and the spec's position in
-// the run); an empty page drops the rest of that spec's attempts back to offset 0.
+// the run); an empty page sends the rest of that spec's attempts to the pages before the start
+// page, and stops the spec when there are none left (never re-reads a page already seen).
 // ---------------------------------------------------------------------------
 
 /** Results per Spoonacular call (complexSearch `number`). */
@@ -153,14 +154,20 @@ export function dayNumber(isoDate: string): number {
 }
 
 /**
- * Spoonacular offset for one attempt. Normal: (day start page + attempt) * page size.
- * `emptyAtAttempt` = the earlier attempt whose page came back empty (null if none): later
- * attempts restart from offset 0, then 5, ... — no extra call, the empty page used up its attempt.
+ * Spoonacular offset for one attempt, or null = stop this spec (no call).
+ * Normal: (day start page + attempt) * page size.
+ * `emptyAtAttempt` = the earlier attempt whose page came back empty (null if none). Pages from the
+ * empty one onwards are empty and pages startPage..empty-1 were already read, so later attempts
+ * only use the unread pages before the start page (0, 1, ...). When none are left (e.g. start
+ * page 0) the result is null, so a known-duplicate page is never fetched again.
  */
-export function ideaOffset(args: { day: number; specIndex: number; attempt: number; emptyAtAttempt: number | null }): number {
+export function ideaOffset(args: { day: number; specIndex: number; attempt: number; emptyAtAttempt: number | null }): number | null {
   const { day, specIndex, attempt, emptyAtAttempt } = args;
-  if (emptyAtAttempt !== null && attempt > emptyAtAttempt) return (attempt - emptyAtAttempt - 1) * IDEA_PAGE_SIZE;
   const startPage = (((day + specIndex) % IDEA_START_PAGES) + IDEA_START_PAGES) % IDEA_START_PAGES;
+  if (emptyAtAttempt !== null && attempt > emptyAtAttempt) {
+    const fallbackPage = attempt - emptyAtAttempt - 1;
+    return fallbackPage < startPage ? fallbackPage * IDEA_PAGE_SIZE : null;
+  }
   return (startPage + attempt) * IDEA_PAGE_SIZE;
 }
 

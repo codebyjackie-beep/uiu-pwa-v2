@@ -4,9 +4,9 @@
  *   npx tsx apps/api/test/recipeIdeaPool.test.ts
  */
 import type { GapMatrixCell } from "@uiu/shared";
-import { advanceRotation, buildIdeaSpecs, ROTATION_CUISINES, ROTATION_DIETS, type DraftStateDoc, type RotationIdeaSpec } from "../src/services/recipeDraftGenerator";
+import { advanceRotation, buildIdeaSpecs, stripDairyFreeTagIfDairy, ROTATION_CUISINES, ROTATION_DIETS, type DraftStateDoc, type RotationIdeaSpec } from "../src/services/recipeDraftGenerator";
 import { dayNumber, ideaOffset, IDEA_PAGE_SIZE, IDEA_START_PAGES } from "../src/jobs/dailyRecipeDraftOutcome";
-import { toSpoonacularDiet } from "../src/services/spoonacular";
+import { toSpoonacularDiet, toSpoonacularIntolerances } from "../src/services/spoonacular";
 
 let failures = 0;
 let passes = 0;
@@ -103,11 +103,30 @@ for (const start of [{ c: -1, d: -1 }, { c: 7, d: 2 }, { c: 14, d: 9 }, { c: 3, 
   eq("start offset moves with the day", starts, [0, 1, 2, 3].map((p) => p * IDEA_PAGE_SIZE));
   eq("start pages cycle", ideaOffset({ day: IDEA_START_PAGES, specIndex: 0, attempt: 0, emptyAtAttempt: null }), 0);
   eq("spec index shifts the start page", ideaOffset({ day: 0, specIndex: 1, attempt: 0, emptyAtAttempt: null }), IDEA_PAGE_SIZE);
-  eq("after an empty page: next attempt uses offset 0", ideaOffset({ day: 2, specIndex: 0, attempt: 1, emptyAtAttempt: 0 }), 0);
-  eq("after an empty page: then offset 5", ideaOffset({ day: 2, specIndex: 0, attempt: 2, emptyAtAttempt: 0 }), IDEA_PAGE_SIZE);
-  eq("empty on attempt 1: attempt 2 uses offset 0", ideaOffset({ day: 2, specIndex: 0, attempt: 2, emptyAtAttempt: 1 }), 0);
+  eq("start page 2, empty on attempt 0: attempt 1 uses offset 0", ideaOffset({ day: 2, specIndex: 0, attempt: 1, emptyAtAttempt: 0 }), 0);
+  eq("start page 2, empty on attempt 0: attempt 2 uses offset 5", ideaOffset({ day: 2, specIndex: 0, attempt: 2, emptyAtAttempt: 0 }), IDEA_PAGE_SIZE);
+  eq("start page 2, empty on attempt 1: attempt 2 uses offset 0", ideaOffset({ day: 2, specIndex: 0, attempt: 2, emptyAtAttempt: 1 }), 0);
+  // Rex #79: start page 0, attempt 0 had results (all deduped), attempt 1 empty -> must NOT re-read offset 0.
+  eq("start page 0, empty on attempt 1: attempt 2 stops (null)", ideaOffset({ day: 0, specIndex: 0, attempt: 2, emptyAtAttempt: 1 }), null);
+  eq("start page 0, empty on attempt 0: attempt 1 stops (null)", ideaOffset({ day: 0, specIndex: 0, attempt: 1, emptyAtAttempt: 0 }), null);
+  eq("start page 1, empty on attempt 0: attempt 1 offset 0, attempt 2 stops", [1, 2].map((a) => ideaOffset({ day: 1, specIndex: 0, attempt: a, emptyAtAttempt: 0 })), [0, null]);
+  // Exhaustive: a fallback never re-reads a page already fetched (start..empty-1) or a known-empty page (>= empty).
+  let rereads = 0;
+  for (let day = 0; day < IDEA_START_PAGES; day++) {
+    for (let empty = 0; empty < 3; empty++) {
+      const fetched = new Set<number>();
+      for (let a = 0; a <= empty; a++) fetched.add(ideaOffset({ day, specIndex: 0, attempt: a, emptyAtAttempt: null })!);
+      for (let a = empty + 1; a < 3; a++) {
+        const o = ideaOffset({ day, specIndex: 0, attempt: a, emptyAtAttempt: empty });
+        if (o === null) break;
+        if (fetched.has(o) || o >= ideaOffset({ day, specIndex: 0, attempt: empty, emptyAtAttempt: null })!) rereads++;
+        fetched.add(o);
+      }
+    }
+  }
+  eq("fallback never re-reads a fetched or known-empty page", rereads, 0);
   let maxOffset = 0;
-  for (let day = 0; day < 50; day++) for (let s = 0; s < 10; s++) for (let a = 0; a < 3; a++) maxOffset = Math.max(maxOffset, ideaOffset({ day, specIndex: s, attempt: a, emptyAtAttempt: null }));
+  for (let day = 0; day < 50; day++) for (let s = 0; s < 10; s++) for (let a = 0; a < 3; a++) maxOffset = Math.max(maxOffset, ideaOffset({ day, specIndex: s, attempt: a, emptyAtAttempt: null }) ?? 0);
   eq("offset stays small (<= 25) and inside Spoonacular's 0..900", maxOffset, (IDEA_START_PAGES - 1 + 2) * IDEA_PAGE_SIZE);
 }
 
@@ -121,9 +140,28 @@ for (const start of [{ c: -1, d: -1 }, { c: 7, d: 2 }, { c: 14, d: 9 }, { c: 3, 
   for (const bad of ["dairy free", "dairy-free", "high protein", "high-protein", "balanced", "low fat", "budget", "quick"]) {
     eq(`${bad} -> no diet filter`, toSpoonacularDiet(bad), undefined);
   }
+  eq("dairy free -> intolerances=dairy", toSpoonacularIntolerances("dairy free"), "dairy");
+  eq("dairy-free (gap key) -> intolerances=dairy", toSpoonacularIntolerances("dairy-free"), "dairy");
+  eq("vegan -> no intolerances", toSpoonacularIntolerances("vegan"), undefined);
+  eq("undefined -> no intolerances", toSpoonacularIntolerances(undefined), undefined);
   const documented = new Set(["gluten free", "ketogenic", "vegetarian", "lacto-vegetarian", "ovo-vegetarian", "vegan", "pescetarian", "paleo", "primal", "low fodmap", "whole30"]);
   const leaked = ROTATION_DIETS.map(toSpoonacularDiet).filter((d) => d !== undefined && !documented.has(d));
   eq("no rotation diet maps to an undocumented value", leaked, []);
+}
+
+// --- Dairy-free tag guard (food safety, zero subrequests). ---
+{
+  const r = (tags: string[], names: string[]) => ({ title: "T", tags, ingredients: names.map((name) => ({ name, quantity: 1, unit: "g" })) });
+  const butter = stripDairyFreeTagIfDairy(r(["dinner", "dairy-free", "vegan"], ["flour", "Unsalted Butter"]));
+  eq("butter: dairy-free tag removed, other tags kept", butter.recipe.tags, ["dinner", "vegan"]);
+  eq("butter: stripped + matched", [butter.stripped, butter.matched], [true, ["Unsalted Butter"]]);
+  eq("'Dairy Free' / 'dairy_free' spellings removed too", stripDairyFreeTagIfDairy(r(["Dairy Free", "dairy_free", "lunch"], ["cheddar cheese"])).recipe.tags, ["lunch"]);
+  eq("no dairy ingredient: tag kept", stripDairyFreeTagIfDairy(r(["dairy-free"], ["rice", "olive oil"])).recipe.tags, ["dairy-free"]);
+  eq("coconut milk: tag removed (false strip is OK)", stripDairyFreeTagIfDairy(r(["dairy-free"], ["coconut milk"])).stripped, true);
+  eq("no dairy-free tag: unchanged", stripDairyFreeTagIfDairy(r(["dinner"], ["butter"])).stripped, false);
+  const input = r(["dairy-free"], ["cream"]);
+  stripDairyFreeTagIfDairy(input);
+  eq("input recipe not mutated", input.tags, ["dairy-free"]);
 }
 
 // --- Cuisines: only Spoonacular-documented values, no duplicates. ---
