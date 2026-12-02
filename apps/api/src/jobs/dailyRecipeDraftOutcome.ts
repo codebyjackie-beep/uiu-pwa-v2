@@ -135,6 +135,52 @@ export function refillCount(args: { target: number; created: number; roundsDone:
   return Math.max(0, Math.min(missing, MAX_REFILL_SPECS - args.refillSpecsSoFar));
 }
 
+// ---------------------------------------------------------------------------
+// Spoonacular paging (2026-12): offset used to be attempt * 5, so every query read the same
+// first 3 pages every day. The start page now moves with the day (and the spec's position in
+// the run); an empty page sends the rest of that spec's attempts to the pages before the start
+// page, and stops the spec when there are none left (never re-reads a page already seen).
+// ---------------------------------------------------------------------------
+
+/** Results per Spoonacular call (complexSearch `number`). */
+export const IDEA_PAGE_SIZE = 5;
+/** Start pages cycle 0..IDEA_START_PAGES-1 (max start offset 15). Small on purpose: narrow cuisine+diet queries have few results. */
+export const IDEA_START_PAGES = 4;
+
+/** Whole days since 1970-01-01 for a YYYY-MM-DD (UTC) date. */
+export function dayNumber(isoDate: string): number {
+  const ms = Date.parse(`${isoDate.slice(0, 10)}T00:00:00Z`);
+  return Number.isFinite(ms) ? Math.floor(ms / 86_400_000) : 0;
+}
+
+/**
+ * Spoonacular offset for one attempt, or null = stop this spec (no call).
+ * Normal: (day start page + attempt) * page size.
+ * `emptyAtAttempt` = the earlier attempt whose page came back empty (null if none). Pages from the
+ * empty one onwards are empty and pages startPage..empty-1 were already read, so later attempts
+ * only use the unread pages before the start page (0, 1, ...). When none are left (e.g. start
+ * page 0) the result is null, so a known-duplicate page is never fetched again.
+ */
+/**
+ * Bookkeeping when a Spoonacular page comes back empty. The first empty page records its attempt
+ * (later attempts fall back to earlier pages). An empty page after that is a fallback page, and
+ * every page after it is empty too, so `stop` = end this spec without another call.
+ */
+export function onEmptyIdeaPage(emptyAtAttempt: number | null, attempt: number): { emptyAtAttempt: number; stop: boolean } {
+  if (emptyAtAttempt !== null) return { emptyAtAttempt, stop: true };
+  return { emptyAtAttempt: attempt, stop: false };
+}
+
+export function ideaOffset(args: { day: number; specIndex: number; attempt: number; emptyAtAttempt: number | null }): number | null {
+  const { day, specIndex, attempt, emptyAtAttempt } = args;
+  const startPage = (((day + specIndex) % IDEA_START_PAGES) + IDEA_START_PAGES) % IDEA_START_PAGES;
+  if (emptyAtAttempt !== null && attempt > emptyAtAttempt) {
+    const fallbackPage = attempt - emptyAtAttempt - 1;
+    return fallbackPage < startPage ? fallbackPage * IDEA_PAGE_SIZE : null;
+  }
+  return (startPage + attempt) * IDEA_PAGE_SIZE;
+}
+
 /**
  * Fresh rotation specs for a refill round. `offset` = how many rotation slots were already used
  * this run, so refill specs continue the rotation instead of repeating the day's cuisine/diet.

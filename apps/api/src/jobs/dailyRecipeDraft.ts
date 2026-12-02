@@ -19,6 +19,7 @@ import {
   readDraftState,
   savePendingQueue,
   selectPriorityGapTargets,
+  stripDairyFreeTagIfDairy,
   ROTATION_CUISINES,
   ROTATION_DIETS,
   type DraftQueue,
@@ -26,7 +27,11 @@ import {
 } from "../services/recipeDraftGenerator";
 import {
   buildRefillSpecs,
+  dayNumber,
   emptyStats,
+  ideaOffset,
+  onEmptyIdeaPage,
+  IDEA_PAGE_SIZE,
   PEXELS_RESERVE,
   recordError,
   refillCount,
@@ -34,7 +39,7 @@ import {
   SubrequestBudget,
   type DraftRunStats,
 } from "./dailyRecipeDraftOutcome";
-import { fetchSpoonacularIdeas, type SpoonacularEnv } from "../services/spoonacular";
+import { fetchSpoonacularIdeas, toSpoonacularDiet, toSpoonacularIntolerances, type SpoonacularEnv } from "../services/spoonacular";
 import { draftRecipe, type OpenRouterEnv } from "../services/openrouter";
 import { cleanCanonicalNamesForPrompt, sanitizeRecipeText } from "../services/recipeTextSanitize";
 import { buildAliasIndex, resolve } from "../services/ingredientResolver";
@@ -89,11 +94,13 @@ export interface DailyRecipeDraftSummary {
  */
 const DEFAULT_DRAFTS_PER_DAY = 20;
 
-function ideaQuery(spec: IdeaSpec): { query: string; diet?: string; cuisine?: string } {
+function ideaQuery(spec: IdeaSpec): { query: string; diet?: string; intolerances?: string; cuisine?: string } {
+  // `diet` filter only for documented Spoonacular diets; "dairy free" goes in `intolerances` instead.
+  // The word stays in the free-text query either way.
   if (spec.kind === "gap") {
-    return { query: `${spec.slot} ${spec.dietary}`.trim(), diet: spec.dietary.replace(/-/g, " ") };
+    return { query: `${spec.slot} ${spec.dietary}`.trim(), diet: toSpoonacularDiet(spec.dietary), intolerances: toSpoonacularIntolerances(spec.dietary) };
   }
-  return { query: `${spec.cuisine} ${spec.diet}`.trim(), diet: spec.diet, cuisine: spec.cuisine };
+  return { query: `${spec.cuisine} ${spec.diet}`.trim(), diet: toSpoonacularDiet(spec.diet), intolerances: toSpoonacularIntolerances(spec.diet), cuisine: spec.cuisine };
 }
 
 export async function dailyRecipeDraft(env: DailyRecipeDraftEnv, dryRun = false): Promise<DailyRecipeDraftSummary> {
@@ -102,6 +109,7 @@ export async function dailyRecipeDraft(env: DailyRecipeDraftEnv, dryRun = false)
   const BATCH_SIZE = totalSpecs;
 
   const today = new Date().toISOString().slice(0, 10);
+  const day = dayNumber(today);
   const pool = await buildPool(env);
   const gapMatrix = computeGapMatrix(pool);
   const priorityTargets = selectPriorityGapTargets(gapMatrix, 5);
@@ -129,7 +137,7 @@ export async function dailyRecipeDraft(env: DailyRecipeDraftEnv, dryRun = false)
   } else if (!dryRun && state.queue && state.queue.date === today && state.queue.specs.length > 0) {
     queue = state.queue;
   } else {
-    const built = buildIdeaSpecs(priorityTargets, state, totalSpecs);
+    const built = buildIdeaSpecs(priorityTargets, state, totalSpecs, day);
     queue = {
       date: today,
       specs: built.specs,
@@ -195,7 +203,10 @@ export async function dailyRecipeDraft(env: DailyRecipeDraftEnv, dryRun = false)
     let drafted: Awaited<ReturnType<typeof draftRecipe>> | null = null;
 
     const MAX_ATTEMPTS = 3;
+    let emptyAtAttempt: number | null = null; // see ideaOffset: after an empty page only unread earlier pages are tried
     for (let attempt = 0; attempt < MAX_ATTEMPTS && !drafted; attempt++) {
+      const offset = ideaOffset({ day, specIndex: i, attempt, emptyAtAttempt });
+      if (offset === null) break; // no unread page left for this query: don't re-fetch a page already seen
       if (!budget.canAttempt()) {
         stats.budgetExhausted = true;
         break;
@@ -209,7 +220,7 @@ export async function dailyRecipeDraft(env: DailyRecipeDraftEnv, dryRun = false)
       try {
         const q = ideaQuery(spec);
         budget.charge(SPOONACULAR_COST);
-        const ideas = await fetchSpoonacularIdeas(env, { ...q, number: 5, offset: attempt * 5 });
+        const ideas = await fetchSpoonacularIdeas(env, { ...q, number: IDEA_PAGE_SIZE, offset });
         for (const candidate of ideas) {
           const match = findTitleMatch(candidate.title, usedTitlesThisRun);
           if (!match) {
@@ -219,7 +230,12 @@ export async function dailyRecipeDraft(env: DailyRecipeDraftEnv, dryRun = false)
           stats.ideaSkips[match.rule] += 1;
           console.log("[uiu-api] dedup skip (idea):", JSON.stringify({ candidate: candidate.title, matchedTitle: match.matchedTitle, rule: match.rule }));
         }
-        if (ideas.length === 0) stats.emptyIdeaBatches += 1;
+        if (ideas.length === 0) {
+          stats.emptyIdeaBatches += 1;
+          const empty = onEmptyIdeaPage(emptyAtAttempt, attempt);
+          emptyAtAttempt = empty.emptyAtAttempt;
+          if (empty.stop) break; // fallback page empty: later fallback pages are empty too
+        }
         if (!idea && ideas.length > 0 && attempt === MAX_ATTEMPTS - 1) idea = ideas[0]!; // last attempt: best-effort fallback, still logged as a real inspiration
       } catch (err) {
         recordError(stats, "spoonacular", err);
@@ -250,7 +266,13 @@ export async function dailyRecipeDraft(env: DailyRecipeDraftEnv, dryRun = false)
           console.log("[uiu-api] draft skip (placeholder):", JSON.stringify({ candidate: rawCandidate.title, placeholders: sanitized.unknownPlaceholders }));
           continue; // substitute another idea next attempt
         }
-        const candidate = sanitized.recipe;
+        // Food safety: a "dairy-free" tag only comes from the model. Strip it when an ingredient
+        // looks like dairy (same keyword list as the Meal Planner allergen filter; false strips are OK).
+        const dairyCheck = stripDairyFreeTagIfDairy(sanitized.recipe);
+        if (dairyCheck.stripped) {
+          console.log("[uiu-api] dairy-free tag removed:", JSON.stringify({ candidate: sanitized.recipe.title, matched: dairyCheck.matched }));
+        }
+        const candidate = dairyCheck.recipe;
         const draftedMatch = findTitleMatch(candidate.title, usedTitlesThisRun);
         if (draftedMatch) {
           stats.draftSkips[draftedMatch.rule] += 1;

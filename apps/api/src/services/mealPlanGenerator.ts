@@ -159,7 +159,13 @@ export const ALLERGEN_KEYWORDS: Record<UkAllergen, string[]> = {
   eggs: ["egg", "œuf", "oeuf", "oeufs"],
   fish: ["fish", "salmon", "tuna", "cod", "anchov", "haddock", "trout", "sardine", "mackerel", "poisson"],
   lupin: ["lupin"],
-  milk: ["milk", "cheese", "butter", "cream", "yoghurt", "yogurt", "dairy", "mozzarella", "parmesan", "ricotta", "paneer", "lait", "beurre", "fromage"],
+  milk: [
+    "milk", "cheese", "butter", "cream", "yoghurt", "yogurt", "dairy", "mozzarella", "parmesan", "ricotta", "paneer", "lait", "beurre", "fromage",
+    // Named cheeses / dairy products that don't contain a word above (substring match, so kept conservative).
+    "feta", "halloumi", "ghee", "mascarpone", "crème", "creme", "cheddar", "gruyère", "gruyere", "brie", "stilton", "pecorino",
+    "burrata", "quark", "kefir", "skyr", "labne", "whey", "custard", "casein", "gouda", "emmental", "gorgonzola", "camembert",
+    "provolone", "manchego", "queso", "tzatziki", "béchamel", "bechamel", "raita", "lactose",
+  ],
   molluscs: ["mussel", "oyster", "squid", "octopus", "clam", "scallop", "snail", "cockle", "moule", "moules", "huître", "huitre", "calmar", "poulpe"],
   mustard: ["mustard", "moutarde"],
   tree_nuts: [
