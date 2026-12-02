@@ -55,11 +55,25 @@ export const viewport: Viewport = {
   viewportFit: "cover",
 };
 
+/**
+ * middleware.ts skips every path with a dot (e.g. /llms.txt, /ads.txt), so clerkMiddleware never
+ * runs there. If such a path has no route, Next renders not-found inside this layout, and a bare
+ * auth() throws without the middleware — the visitor got a 500 instead of a 404. Treat it as signed out.
+ */
+async function safeAuth(): Promise<{ userId: string | null }> {
+  try {
+    return await auth();
+  } catch {
+    // Expected for every bot probe of a dotted path (/wp-login.php, /ads.txt), so not logged.
+    return { userId: null };
+  }
+}
+
 export default async function RootLayout({ children }: { children: React.ReactNode }) {
   const hdrs = await headers();
   // shop.useitup.uk is a public marketing page, not part of the app shell — no bottom nav / SW.
   const isPublicShop = (hdrs.get("host") ?? "") === "shop.useitup.uk";
-  const { userId } = isPublicShop ? { userId: null } : await auth();
+  const { userId } = isPublicShop ? { userId: null } : await safeAuth();
   // Read at request time (Workers vars, wrangler.toml) — the CI build has no NEXT_PUBLIC_CLERK_* to inline.
   const clerkProps: ClerkClientProps = {
     publishableKey: process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY ?? "",
