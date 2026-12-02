@@ -30,6 +30,27 @@ export interface SpoonacularQuery {
   offset?: number;
 }
 
+/** complexSearch `diet` values from Spoonacular's documented "Diet Definitions" list (lower case). */
+const SPOONACULAR_DIETS = new Set([
+  "gluten free", "ketogenic", "vegetarian", "lacto-vegetarian", "ovo-vegetarian", "vegan",
+  "pescetarian", "paleo", "primal", "low fodmap", "whole30",
+]);
+const DIET_ALIASES: Record<string, string> = { keto: "ketogenic", pescatarian: "pescetarian" };
+
+/**
+ * Maps our diet / dietary words to a documented Spoonacular `diet` value, or undefined when there
+ * is none (e.g. "dairy free", "high protein", "balanced", "low fat", "budget", "quick"). Callers
+ * keep the word in the free-text query; only the `diet` filter is left out.
+ */
+export function toSpoonacularDiet(diet: string | undefined): string | undefined {
+  if (!diet) return undefined;
+  const key = diet.toLowerCase().replace(/-/g, " ").replace(/\s+/g, " ").trim();
+  const mapped = DIET_ALIASES[key] ?? key;
+  if (SPOONACULAR_DIETS.has(mapped)) return mapped;
+  const hyphenated = mapped.replace(/ /g, "-"); // lacto-vegetarian / ovo-vegetarian
+  return SPOONACULAR_DIETS.has(hyphenated) ? hyphenated : undefined;
+}
+
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }

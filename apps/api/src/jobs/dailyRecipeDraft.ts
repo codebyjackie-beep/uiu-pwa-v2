@@ -26,7 +26,10 @@ import {
 } from "../services/recipeDraftGenerator";
 import {
   buildRefillSpecs,
+  dayNumber,
   emptyStats,
+  ideaOffset,
+  IDEA_PAGE_SIZE,
   PEXELS_RESERVE,
   recordError,
   refillCount,
@@ -34,7 +37,7 @@ import {
   SubrequestBudget,
   type DraftRunStats,
 } from "./dailyRecipeDraftOutcome";
-import { fetchSpoonacularIdeas, type SpoonacularEnv } from "../services/spoonacular";
+import { fetchSpoonacularIdeas, toSpoonacularDiet, type SpoonacularEnv } from "../services/spoonacular";
 import { draftRecipe, type OpenRouterEnv } from "../services/openrouter";
 import { cleanCanonicalNamesForPrompt, sanitizeRecipeText } from "../services/recipeTextSanitize";
 import { buildAliasIndex, resolve } from "../services/ingredientResolver";
@@ -91,9 +94,10 @@ const DEFAULT_DRAFTS_PER_DAY = 20;
 
 function ideaQuery(spec: IdeaSpec): { query: string; diet?: string; cuisine?: string } {
   if (spec.kind === "gap") {
-    return { query: `${spec.slot} ${spec.dietary}`.trim(), diet: spec.dietary.replace(/-/g, " ") };
+    return { query: `${spec.slot} ${spec.dietary}`.trim(), diet: toSpoonacularDiet(spec.dietary) };
   }
-  return { query: `${spec.cuisine} ${spec.diet}`.trim(), diet: spec.diet, cuisine: spec.cuisine };
+  // `diet` filter only for documented Spoonacular diets; the word stays in the free-text query either way.
+  return { query: `${spec.cuisine} ${spec.diet}`.trim(), diet: toSpoonacularDiet(spec.diet), cuisine: spec.cuisine };
 }
 
 export async function dailyRecipeDraft(env: DailyRecipeDraftEnv, dryRun = false): Promise<DailyRecipeDraftSummary> {
@@ -102,6 +106,7 @@ export async function dailyRecipeDraft(env: DailyRecipeDraftEnv, dryRun = false)
   const BATCH_SIZE = totalSpecs;
 
   const today = new Date().toISOString().slice(0, 10);
+  const day = dayNumber(today);
   const pool = await buildPool(env);
   const gapMatrix = computeGapMatrix(pool);
   const priorityTargets = selectPriorityGapTargets(gapMatrix, 5);
@@ -129,7 +134,7 @@ export async function dailyRecipeDraft(env: DailyRecipeDraftEnv, dryRun = false)
   } else if (!dryRun && state.queue && state.queue.date === today && state.queue.specs.length > 0) {
     queue = state.queue;
   } else {
-    const built = buildIdeaSpecs(priorityTargets, state, totalSpecs);
+    const built = buildIdeaSpecs(priorityTargets, state, totalSpecs, day);
     queue = {
       date: today,
       specs: built.specs,
@@ -195,6 +200,7 @@ export async function dailyRecipeDraft(env: DailyRecipeDraftEnv, dryRun = false)
     let drafted: Awaited<ReturnType<typeof draftRecipe>> | null = null;
 
     const MAX_ATTEMPTS = 3;
+    let emptyAtAttempt: number | null = null; // see ideaOffset: an empty page sends later attempts back to offset 0
     for (let attempt = 0; attempt < MAX_ATTEMPTS && !drafted; attempt++) {
       if (!budget.canAttempt()) {
         stats.budgetExhausted = true;
@@ -209,7 +215,8 @@ export async function dailyRecipeDraft(env: DailyRecipeDraftEnv, dryRun = false)
       try {
         const q = ideaQuery(spec);
         budget.charge(SPOONACULAR_COST);
-        const ideas = await fetchSpoonacularIdeas(env, { ...q, number: 5, offset: attempt * 5 });
+        const offset = ideaOffset({ day, specIndex: i, attempt, emptyAtAttempt });
+        const ideas = await fetchSpoonacularIdeas(env, { ...q, number: IDEA_PAGE_SIZE, offset });
         for (const candidate of ideas) {
           const match = findTitleMatch(candidate.title, usedTitlesThisRun);
           if (!match) {
@@ -219,7 +226,11 @@ export async function dailyRecipeDraft(env: DailyRecipeDraftEnv, dryRun = false)
           stats.ideaSkips[match.rule] += 1;
           console.log("[uiu-api] dedup skip (idea):", JSON.stringify({ candidate: candidate.title, matchedTitle: match.matchedTitle, rule: match.rule }));
         }
-        if (ideas.length === 0) stats.emptyIdeaBatches += 1;
+        if (ideas.length === 0) {
+          stats.emptyIdeaBatches += 1;
+          if (offset === 0) break; // nothing at all for this query: later pages are empty too, save the calls
+          if (emptyAtAttempt === null) emptyAtAttempt = attempt;
+        }
         if (!idea && ideas.length > 0 && attempt === MAX_ATTEMPTS - 1) idea = ideas[0]!; // last attempt: best-effort fallback, still logged as a real inspiration
       } catch (err) {
         recordError(stats, "spoonacular", err);

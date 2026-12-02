@@ -135,6 +135,35 @@ export function refillCount(args: { target: number; created: number; roundsDone:
   return Math.max(0, Math.min(missing, MAX_REFILL_SPECS - args.refillSpecsSoFar));
 }
 
+// ---------------------------------------------------------------------------
+// Spoonacular paging (2026-12): offset used to be attempt * 5, so every query read the same
+// first 3 pages every day. The start page now moves with the day (and the spec's position in
+// the run); an empty page drops the rest of that spec's attempts back to offset 0.
+// ---------------------------------------------------------------------------
+
+/** Results per Spoonacular call (complexSearch `number`). */
+export const IDEA_PAGE_SIZE = 5;
+/** Start pages cycle 0..IDEA_START_PAGES-1 (max start offset 15). Small on purpose: narrow cuisine+diet queries have few results. */
+export const IDEA_START_PAGES = 4;
+
+/** Whole days since 1970-01-01 for a YYYY-MM-DD (UTC) date. */
+export function dayNumber(isoDate: string): number {
+  const ms = Date.parse(`${isoDate.slice(0, 10)}T00:00:00Z`);
+  return Number.isFinite(ms) ? Math.floor(ms / 86_400_000) : 0;
+}
+
+/**
+ * Spoonacular offset for one attempt. Normal: (day start page + attempt) * page size.
+ * `emptyAtAttempt` = the earlier attempt whose page came back empty (null if none): later
+ * attempts restart from offset 0, then 5, ... — no extra call, the empty page used up its attempt.
+ */
+export function ideaOffset(args: { day: number; specIndex: number; attempt: number; emptyAtAttempt: number | null }): number {
+  const { day, specIndex, attempt, emptyAtAttempt } = args;
+  if (emptyAtAttempt !== null && attempt > emptyAtAttempt) return (attempt - emptyAtAttempt - 1) * IDEA_PAGE_SIZE;
+  const startPage = (((day + specIndex) % IDEA_START_PAGES) + IDEA_START_PAGES) % IDEA_START_PAGES;
+  return (startPage + attempt) * IDEA_PAGE_SIZE;
+}
+
 /**
  * Fresh rotation specs for a refill round. `offset` = how many rotation slots were already used
  * this run, so refill specs continue the rotation instead of repeating the day's cuisine/diet.

@@ -48,6 +48,9 @@ export const ROTATION_CUISINES = [
   "italian", "mexican", "chinese", "japanese", "indian", "french", "thai",
   "mediterranean", "american", "korean", "spanish", "vietnamese", "greek",
   "british", "middle eastern",
+  // 2026-12: more cuisines to widen the idea pool. Append only (persisted indices point into this list);
+  // every value is in Spoonacular's documented complexSearch `cuisine` list.
+  "caribbean", "irish", "german", "latin american", "eastern european",
 ];
 
 export const ROTATION_DIETS = [
@@ -147,6 +150,29 @@ export interface RotationIdeaSpec {
 
 export type IdeaSpec = GapIdeaSpec | RotationIdeaSpec;
 
+function mod(n: number, len: number): number {
+  return ((n % len) + len) % len;
+}
+
+/**
+ * One day's step of the persisted rotation pointer: cuisine +1 every call; diet +1 only when the
+ * cuisine pointer wraps (odometer), so every (cuisine, diet) pair comes up once per
+ * cuisines.length * diets.length calls. -1 (fresh state) starts both at 0. Out-of-range values
+ * (e.g. after a list length change) are normalised, never left as an undefined lookup.
+ */
+export function advanceRotation(
+  lastCuisineIndex: number,
+  lastDietIndex: number,
+  cuisineCount: number = ROTATION_CUISINES.length,
+  dietCount: number = ROTATION_DIETS.length,
+): { cuisineIndex: number; dietIndex: number } {
+  const rawNext = lastCuisineIndex + 1;
+  const cuisineIndex = mod(rawNext, cuisineCount);
+  const wrapped = lastCuisineIndex >= 0 && rawNext >= cuisineCount;
+  const dietIndex = lastDietIndex < 0 ? 0 : mod(lastDietIndex + (wrapped ? 1 : 0), dietCount);
+  return { cuisineIndex, dietIndex };
+}
+
 /**
  * Builds today's 20 idea specs: up to 5 gap-target specs (1 per priority
  * combo, front-sliced deterministically when ties push the priority list
@@ -166,30 +192,42 @@ export type IdeaSpec = GapIdeaSpec | RotationIdeaSpec;
  * rotation, reproduced here by numeric coincidence rather than a missing
  * increment. Decoupling the persisted advance from the in-call cycle length
  * makes it immune to any future coincidence between quota size and array length.
+ *
+ * 2026-12 (idea pool widening):
+ * - Diet is no longer stepped in lockstep with cuisine. With both at +1/day over lists of
+ *   15 and 10 only lcm(15,10)=30 of the 150 pairs were ever reachable. The diet pointer now
+ *   works like an odometer: it moves +1 only when the cuisine pointer wraps past the end, so
+ *   spec 0 alone walks through every (cuisine, diet) pair. Cuisine still moves exactly +1 per call.
+ * - Extra rotation specs in the same call use cuisine +7*j / diet +j, so a day's 2nd spec is not
+ *   simply tomorrow's 1st spec.
+ * - `day` (days since epoch, see `dayNumber`) rotates which priority gap targets are used when
+ *   the gap quota is smaller than the priority list, so a quota of 1 no longer repeats the same
+ *   lowest cell every day. day = 0 keeps the old front slice.
  */
 export function buildIdeaSpecs(
   priorityTargets: GapMatrixCell[],
   state: DraftStateDoc,
   totalSpecs: number = 20,
+  day: number = 0,
 ): { specs: IdeaSpec[]; nextState: DraftStateDoc; draftedTargets: GapTarget[] } {
   const gapQuota = Math.max(0, Math.min(5, Math.min(priorityTargets.length, Math.round(totalSpecs / 4))));
-  const gapTargets = priorityTargets.slice(0, gapQuota);
+  const gapStart = priorityTargets.length > 0 ? mod(day, priorityTargets.length) : 0;
+  const gapTargets = Array.from({ length: gapQuota }, (_, j) => priorityTargets[(gapStart + j) % priorityTargets.length]!);
   const gapSpecs: GapIdeaSpec[] = gapTargets.map((t) => ({ kind: "gap", slot: t.slot, dietary: t.dietary, countBefore: t.count }));
+
+  const { cuisineIndex: nextCuisineIdx, dietIndex: nextDietIdx } = advanceRotation(state.lastCuisineIndex, state.lastDietIndex);
 
   const rotationCount = totalSpecs - gapSpecs.length;
   const rotationSpecs: RotationIdeaSpec[] = [];
-  let cuisineIdx = state.lastCuisineIndex;
-  let dietIdx = state.lastDietIndex;
-  for (let i = 0; i < rotationCount; i++) {
-    cuisineIdx = (cuisineIdx + 1) % ROTATION_CUISINES.length;
-    dietIdx = (dietIdx + 1) % ROTATION_DIETS.length;
-    rotationSpecs.push({ kind: "rotation", cuisine: ROTATION_CUISINES[cuisineIdx]!, diet: ROTATION_DIETS[dietIdx]! });
+  for (let j = 0; j < rotationCount; j++) {
+    rotationSpecs.push({
+      kind: "rotation",
+      cuisine: ROTATION_CUISINES[(nextCuisineIdx + 7 * j) % ROTATION_CUISINES.length]!,
+      diet: ROTATION_DIETS[(nextDietIdx + j) % ROTATION_DIETS.length]!,
+    });
   }
 
   const draftedTargets: GapTarget[] = gapTargets.map((t) => ({ slot: t.slot, dietary: t.dietary, countBefore: t.count }));
-
-  const nextCuisineIdx = (state.lastCuisineIndex + 1) % ROTATION_CUISINES.length;
-  const nextDietIdx = (state.lastDietIndex + 1) % ROTATION_DIETS.length;
 
   return {
     specs: [...gapSpecs, ...rotationSpecs],
