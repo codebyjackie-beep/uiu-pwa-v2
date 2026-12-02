@@ -50,6 +50,8 @@ eq(
   ["Chop.", "Fry.", "Serve."],
 );
 eq("number → String()", normalizeRecipeSteps([3]), ["3"]);
+eq("non-finite number dropped", normalizeRecipeSteps([NaN, Infinity, "Ok."]), ["Ok."]);
+eq("all keys: text > instruction > step > description > name", normalizeRecipeSteps([{ name: "a", description: "b", step: "c", instruction: "d", text: "e" }]), ["e"]);
 eq("null / undefined / arrays / textless objects dropped", normalizeRecipeSteps([null, undefined, ["x"], { quantity: 1 }, "Ok."]), ["Ok."]);
 eq("non-array → []", normalizeRecipeSteps(undefined), []);
 eq("string (not array) → []", normalizeRecipeSteps("Chop."), []);

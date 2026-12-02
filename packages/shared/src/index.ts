@@ -1566,3 +1566,9 @@ export function findNearDuplicateRecipe(candidate: SimilarityRecipe, existing: S
   }
   return null;
 }
+
+// ---------------------------------------------------------------------------
+// Recipe steps normalizer (shared by api + web)
+// ---------------------------------------------------------------------------
+
+export { normalizeRecipeSteps } from "./recipeSteps.js";
