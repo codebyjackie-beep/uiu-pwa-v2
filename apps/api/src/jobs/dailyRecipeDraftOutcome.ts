@@ -161,6 +161,16 @@ export function dayNumber(isoDate: string): number {
  * only use the unread pages before the start page (0, 1, ...). When none are left (e.g. start
  * page 0) the result is null, so a known-duplicate page is never fetched again.
  */
+/**
+ * Bookkeeping when a Spoonacular page comes back empty. The first empty page records its attempt
+ * (later attempts fall back to earlier pages). An empty page after that is a fallback page, and
+ * every page after it is empty too, so `stop` = end this spec without another call.
+ */
+export function onEmptyIdeaPage(emptyAtAttempt: number | null, attempt: number): { emptyAtAttempt: number; stop: boolean } {
+  if (emptyAtAttempt !== null) return { emptyAtAttempt, stop: true };
+  return { emptyAtAttempt: attempt, stop: false };
+}
+
 export function ideaOffset(args: { day: number; specIndex: number; attempt: number; emptyAtAttempt: number | null }): number | null {
   const { day, specIndex, attempt, emptyAtAttempt } = args;
   const startPage = (((day + specIndex) % IDEA_START_PAGES) + IDEA_START_PAGES) % IDEA_START_PAGES;

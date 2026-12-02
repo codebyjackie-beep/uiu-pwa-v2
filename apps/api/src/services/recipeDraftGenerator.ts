@@ -239,8 +239,9 @@ export function buildIdeaSpecs(
 // Dairy-free tag guard (food safety): zero subrequests, runs on every new draft.
 // ---------------------------------------------------------------------------
 
+/** Same `includes` rule as the dairy-free filters (DIETARY_FILTERS, web recipeFilters), plus "_" spellings. */
 function isDairyFreeTag(tag: string): boolean {
-  return tag.toLowerCase().replace(/[-_]/g, " ").replace(/\s+/g, " ").trim() === "dairy free";
+  return tag.toLowerCase().replace(/[-_]/g, " ").replace(/\s+/g, " ").includes("dairy free");
 }
 
 /**

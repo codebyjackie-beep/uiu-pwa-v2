@@ -30,6 +30,7 @@ import {
   dayNumber,
   emptyStats,
   ideaOffset,
+  onEmptyIdeaPage,
   IDEA_PAGE_SIZE,
   PEXELS_RESERVE,
   recordError,
@@ -231,7 +232,9 @@ export async function dailyRecipeDraft(env: DailyRecipeDraftEnv, dryRun = false)
         }
         if (ideas.length === 0) {
           stats.emptyIdeaBatches += 1;
-          if (emptyAtAttempt === null) emptyAtAttempt = attempt;
+          const empty = onEmptyIdeaPage(emptyAtAttempt, attempt);
+          emptyAtAttempt = empty.emptyAtAttempt;
+          if (empty.stop) break; // fallback page empty: later fallback pages are empty too
         }
         if (!idea && ideas.length > 0 && attempt === MAX_ATTEMPTS - 1) idea = ideas[0]!; // last attempt: best-effort fallback, still logged as a real inspiration
       } catch (err) {

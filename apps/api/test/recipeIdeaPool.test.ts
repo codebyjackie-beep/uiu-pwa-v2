@@ -5,7 +5,8 @@
  */
 import type { GapMatrixCell } from "@uiu/shared";
 import { advanceRotation, buildIdeaSpecs, stripDairyFreeTagIfDairy, ROTATION_CUISINES, ROTATION_DIETS, type DraftStateDoc, type RotationIdeaSpec } from "../src/services/recipeDraftGenerator";
-import { dayNumber, ideaOffset, IDEA_PAGE_SIZE, IDEA_START_PAGES } from "../src/jobs/dailyRecipeDraftOutcome";
+import { dayNumber, ideaOffset, onEmptyIdeaPage, IDEA_PAGE_SIZE, IDEA_START_PAGES } from "../src/jobs/dailyRecipeDraftOutcome";
+import { ALLERGEN_KEYWORDS, DIETARY_FILTERS } from "../src/services/mealPlanGenerator";
 import { toSpoonacularDiet, toSpoonacularIntolerances } from "../src/services/spoonacular";
 
 let failures = 0;
@@ -162,6 +163,48 @@ for (const start of [{ c: -1, d: -1 }, { c: 7, d: 2 }, { c: 14, d: 9 }, { c: 3, 
   const input = r(["dairy-free"], ["cream"]);
   stripDairyFreeTagIfDairy(input);
   eq("input recipe not mutated", input.tags, ["dairy-free"]);
+
+  // Named dairy products with no generic word (cheese/cream/milk/butter) still strip the tag.
+  const named = [
+    "feta", "halloumi", "ghee", "mascarpone", "crème fraîche", "creme fraiche", "Cheddar", "gruyère", "gruyere", "brie",
+    "stilton", "pecorino", "burrata", "quark", "kefir", "skyr", "labneh", "whey protein", "custard", "sodium caseinate",
+    "gouda", "emmental", "gorgonzola", "camembert", "provolone", "buttermilk", "manchego", "queso fresco", "tzatziki",
+    "béchamel sauce", "raita", "lactose-free milk",
+  ];
+  eq("every named dairy ingredient strips the tag", named.filter((n) => !stripDairyFreeTagIfDairy(r(["dairy-free"], [n])).stripped), []);
+  eq("named dairy products are also milk allergens (Meal Planner filter)", named.filter((n) => !ALLERGEN_KEYWORDS.milk.some((k) => n.toLowerCase().includes(k))), []);
+  eq("common dairy-free ingredients don't match", ["olive oil", "chickpeas", "rice", "tofu", "edamame", "tomato", "oat drink", "classic stock", "cremini mushrooms"].filter((n) => stripDairyFreeTagIfDairy(r(["dairy-free"], [n])).stripped), []);
+
+  // Tag rule = the dairy-free filter's `includes` rule, so every tag the filter accepts is stripped.
+  const variantTags = ["dairy-free option", "Dairy Free (optional)", "dairy free friendly", "dairy-free", "DAIRY-FREE", "dairy_free"];
+  const filterAccepts = variantTags.filter((t) => t !== "dairy_free").map((t) => DIETARY_FILTERS["dairy-free"]!({ tags: [t.toLowerCase()] } as never));
+  eq("filter accepts the variant tags (sanity)", filterAccepts.every(Boolean), true);
+  const stripped = stripDairyFreeTagIfDairy(r([...variantTags, "dinner"], ["parmesan"]));
+  eq("all dairy-free tag variants removed", stripped.recipe.tags, ["dinner"]);
+  const after = stripDairyFreeTagIfDairy(r(["dairy-free option", "lunch"], ["feta"])).recipe;
+  eq("after strip, the dairy-free filter rejects the recipe", DIETARY_FILTERS["dairy-free"]!({ tags: after.tags } as never), false);
+  eq("tags without 'dairy free' are kept", stripDairyFreeTagIfDairy(r(["dairy", "free-from", "vegan"], ["butter"])).recipe.tags, ["dairy", "free-from", "vegan"]);
+}
+
+// --- Empty fallback page ends the spec (no more calls). ---
+{
+  eq("first empty page: record attempt, keep going", onEmptyIdeaPage(null, 0), { emptyAtAttempt: 0, stop: false });
+  eq("first empty page on attempt 1", onEmptyIdeaPage(null, 1), { emptyAtAttempt: 1, stop: false });
+  eq("empty fallback page: stop, keep first empty attempt", onEmptyIdeaPage(0, 1), { emptyAtAttempt: 0, stop: true });
+  // Simulate the loop for start page 2/3 with every page empty: only start page + page 0 are fetched.
+  for (const day of [2, 3]) {
+    const fetched: number[] = [];
+    let empty: number | null = null;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const o = ideaOffset({ day, specIndex: 0, attempt, emptyAtAttempt: empty });
+      if (o === null) break;
+      fetched.push(o);
+      const res = onEmptyIdeaPage(empty, attempt); // every page empty
+      empty = res.emptyAtAttempt;
+      if (res.stop) break;
+    }
+    eq(`start page ${day}, all empty: fetch start page then page 0 only`, fetched, [day * IDEA_PAGE_SIZE, 0]);
+  }
 }
 
 // --- Cuisines: only Spoonacular-documented values, no duplicates. ---
