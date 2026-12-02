@@ -209,10 +209,14 @@ export function GuestBanner() {
   const { isSignedIn, authResolved } = useGuestGate();
   const pathname = usePathname();
   const onAppPage = pathname === "/" || GUEST_BANNER_PREFIXES.some((p) => pathname.startsWith(p));
-  if (isSignedIn || !authResolved || !onAppPage || pathname.endsWith("/cook")) return null;
+  if (isSignedIn || !onAppPage || pathname.endsWith("/cook")) return null;
 
+  // PageSpeed 2026-11-28 (CLS ~0.065 on every /recipes page): the banner used to appear only once Clerk loaded,
+  // pushing the whole page down 56px. While auth is unknown (server said guest, Clerk still loading) the same
+  // banner is rendered invisible so its space is already reserved; nothing guest-only is shown before Clerk confirms.
+  const pending = !authResolved;
   return (
-    <div className="guest-banner">
+    <div className={pending ? "guest-banner guest-banner--pending" : "guest-banner"} aria-hidden={pending || undefined}>
       <p className="guest-banner__text">
         You&apos;re using UseItUp as a guest — nothing you add is saved. Sign up free to keep it.
       </p>

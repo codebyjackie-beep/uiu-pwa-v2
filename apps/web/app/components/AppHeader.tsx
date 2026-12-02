@@ -35,7 +35,12 @@ function AppHeaderBar({ pathname }: { pathname: string }) {
             <Link href={authUrl("sign-up", pathname)} className="app-header__signup">
               Sign up free
             </Link>
-          ) : null}
+          ) : (
+            // Same size as the button, invisible: keeps the wordmark from jumping when Clerk loads (CLS).
+            <span className="app-header__signup app-header__signup--pending" aria-hidden="true">
+              Sign up free
+            </span>
+          )}
         </div>
       </header>
     );
