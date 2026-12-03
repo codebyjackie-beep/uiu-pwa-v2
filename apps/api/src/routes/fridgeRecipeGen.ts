@@ -22,12 +22,13 @@ import { buildAliasIndex, resolve } from "../services/ingredientResolver";
 import { costRecipe } from "../services/recipeCost";
 import { computeRecipeNutrition } from "../services/nutritionGrams";
 import { findRecipePhoto, type PexelsEnv } from "../services/pexels";
+import { stripDairyFreeTagIfDairy } from "../services/recipeDraftGenerator";
 
 type FridgeRecipeGenEnv = DbEnv & OpenRouterEnv & PexelsEnv;
 
 export const fridgeRecipeGenRouter = new Hono<{ Bindings: FridgeRecipeGenEnv }>();
 
-type GeneratedRecipe = {
+export type GeneratedRecipe = {
   title: string;
   description: string;
   ingredients: RecipeIngredient[];
@@ -54,7 +55,8 @@ fridgeRecipeGenRouter.post("/generate-from-fridge", async (c) => {
       return c.json(body, 422);
     }
     const ingredients: RecipeIngredient[] = parsed.ingredients.map((ing) => ({ name: ing.name, quantity: ing.quantity, unit: ing.unit }));
-    const recipe: GeneratedRecipe = { ...parsed, ingredients };
+    // Same dairy-free guard as the daily draft job, so the review screen never shows a wrong tag.
+    const recipe: GeneratedRecipe = stripDairyFreeTagIfDairy({ ...parsed, ingredients }).recipe;
     const body: ApiResponse<GeneratedRecipe> = { ok: true, data: recipe };
     return c.json(body);
   } catch (err) {
@@ -64,41 +66,37 @@ fridgeRecipeGenRouter.post("/generate-from-fridge", async (c) => {
   }
 });
 
-fridgeRecipeGenRouter.post("/save-fridge-recipe", async (c) => {
-  const payload = await c.req.json().catch(() => null);
-  if (!payload || typeof payload !== "object") {
-    const body: ApiResponse<never> = { ok: false, error: { code: "bad_request", message: "JSON body required" } };
-    return c.json(body, 400);
-  }
-  const p = payload as Record<string, unknown>;
+/**
+ * Validates a /save-fridge-recipe body and builds the recipe to insert. Pure (no DB), exported for tests.
+ * The dairy-free tag guard always runs, whatever tags the client sent.
+ */
+export function parseSaveFridgeRecipePayload(p: Record<string, unknown>): { ok: true; recipe: GeneratedRecipe } | { ok: false; message: string } {
   const title = p.title;
   const ingredientsRaw = p.ingredients;
   const stepsRaw = p.steps;
   if (typeof title !== "string" || !title.trim()) {
-    const body: ApiResponse<never> = { ok: false, error: { code: "bad_request", message: "title is required" } };
-    return c.json(body, 400);
+    return { ok: false, message: "title is required" };
   }
   if (!Array.isArray(ingredientsRaw) || ingredientsRaw.length === 0) {
-    const body: ApiResponse<never> = { ok: false, error: { code: "bad_request", message: "ingredients (at least 1) is required" } };
-    return c.json(body, 400);
+    return { ok: false, message: "ingredients (at least 1) is required" };
   }
   if (!Array.isArray(stepsRaw) || stepsRaw.length === 0 || !stepsRaw.every((s) => typeof s === "string" && s.trim())) {
-    const body: ApiResponse<never> = { ok: false, error: { code: "bad_request", message: "steps (at least 1 non-empty) is required" } };
-    return c.json(body, 400);
+    return { ok: false, message: "steps (at least 1 non-empty) is required" };
   }
   const ingredients: RecipeIngredient[] = [];
   for (const raw of ingredientsRaw) {
     const name = (raw as Record<string, unknown>)?.name;
     if (typeof name !== "string" || !name.trim()) {
-      const body: ApiResponse<never> = { ok: false, error: { code: "bad_request", message: "Every ingredient needs a non-empty name" } };
-      return c.json(body, 400);
+      return { ok: false, message: "Every ingredient needs a non-empty name" };
     }
     const quantity = Number((raw as Record<string, unknown>).quantity) || 0;
     const unit = typeof (raw as Record<string, unknown>).unit === "string" ? ((raw as Record<string, unknown>).unit as string) : "";
     ingredients.push({ name, quantity, unit });
   }
 
-  const recipe: GeneratedRecipe = {
+  // The client sends the tags back from the review screen, so re-run the dairy-free guard here:
+  // this recipe goes straight into the public library with no admin review.
+  const recipe: GeneratedRecipe = stripDairyFreeTagIfDairy({
     title: title.trim(),
     description: typeof p.description === "string" ? p.description : "",
     ingredients,
@@ -108,7 +106,22 @@ fridgeRecipeGenRouter.post("/save-fridge-recipe", async (c) => {
     servings: Number(p.servings) || 2,
     prepTimeMinutes: Number(p.prepTimeMinutes) || 0,
     cookTimeMinutes: Number(p.cookTimeMinutes) || 0,
-  };
+  }).recipe;
+  return { ok: true, recipe };
+}
+
+fridgeRecipeGenRouter.post("/save-fridge-recipe", async (c) => {
+  const payload = await c.req.json().catch(() => null);
+  if (!payload || typeof payload !== "object") {
+    const body: ApiResponse<never> = { ok: false, error: { code: "bad_request", message: "JSON body required" } };
+    return c.json(body, 400);
+  }
+  const parsedPayload = parseSaveFridgeRecipePayload(payload as Record<string, unknown>);
+  if (!parsedPayload.ok) {
+    const body: ApiResponse<never> = { ok: false, error: { code: "bad_request", message: parsedPayload.message } };
+    return c.json(body, 400);
+  }
+  const recipe = parsedPayload.recipe;
 
   try {
     const recipeId = await withDb(c.env, async (db) => {
