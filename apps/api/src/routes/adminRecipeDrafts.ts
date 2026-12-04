@@ -16,6 +16,7 @@ import { forceApproveRecipeDraft, parseBy, parseNote, reopenRecipeDraft } from "
 import { APPLY_CHUNK_MAX, applyTriageChunk, isValidBatchId, newBatchId, planTriage, rollbackTriageBatch } from "../services/recipeDraftTriage";
 import { parseStepsPatch } from "../services/recipeSteps";
 import { buildTagClassifyPrompt } from "../services/recipeTagClassifyPrompt";
+import { stripDairyFreeTagIfDairy } from "../services/recipeDraftGenerator";
 
 export const adminRecipeDraftsRouter = new Hono<{ Bindings: DailyRecipeDraftEnv & PexelsEnv & { ADMIN_TOKEN: string } }>();
 
@@ -200,6 +201,21 @@ interface BackfillTagsAndImagesSummary {
   results: BackfillTagsAndImagesResult[];
 }
 
+/**
+ * Tags to store after an LLM re-classify of a recipe_drafts doc: the model's string tags (or the
+ * old tags if it gave none), then the same dairy-free guard as the daily draft job. Tolerates
+ * messy old drafts (non-string tags / ingredient names) instead of throwing. Exported for tests.
+ */
+export function reclassifiedDraftTags(modelTags: unknown, oldTags: string[], ingredients: unknown): string[] {
+  const base = Array.isArray(modelTags) ? modelTags : oldTags;
+  const tags = base.filter((t): t is string => typeof t === "string");
+  const names = (Array.isArray(ingredients) ? ingredients : []).map((g) => ({ name: String((g as { name?: unknown } | null)?.name ?? "") }));
+  const guarded = stripDairyFreeTagIfDairy({ tags, ingredients: names }).recipe.tags;
+  // Same array back when nothing changed: the summary's "succeeded" count compares by reference.
+  const unchanged = guarded.length === oldTags.length && guarded.every((t, i) => t === oldTags[i]);
+  return unchanged ? oldTags : guarded;
+}
+
 /** HANDOFF_recipe-drafts-batch-regenerate.md — backfills tags/mealType/imageUrl on existing
  * pending drafts using the improved classify prompt + Pexels lookup, WITHOUT touching
  * title/description/ingredients/steps/servings/prepTimeMinutes/cookTimeMinutes (Jackie's explicit
@@ -251,7 +267,8 @@ adminRecipeDraftsRouter.post("/backfill-tags-and-images", async (c) => {
           const content = tagJson.choices?.[0]?.message?.content;
           if (!content) throw new Error("Empty OpenRouter response");
           const parsed = extractTagJson(content) as { tags?: unknown; mealType?: unknown };
-          const newTags = Array.isArray(parsed.tags) ? (parsed.tags as string[]) : oldTags;
+          // Dairy-free guard before the write, so the dry-run output shows exactly what gets stored.
+          const newTags = reclassifiedDraftTags(parsed.tags, oldTags, draft.ingredients);
           const newMealType = typeof parsed.mealType === "string" ? parsed.mealType : oldMealType;
 
           const imageUrl = await findRecipePhoto(c.env, title, { used: usedPhotos }).catch(() => null);
