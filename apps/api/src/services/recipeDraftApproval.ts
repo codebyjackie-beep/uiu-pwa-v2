@@ -21,6 +21,7 @@ import type { OpenRouterEnv } from "./openrouter";
 import { findSameDishLLM } from "./sameDish";
 import { sanitizeRecipeText, stripRecipePlaceholders } from "./recipeTextSanitize";
 import { normalizeRecipeSteps, stepsAreNormalized } from "./recipeSteps";
+import { stripDairyFreeTagIfDairy } from "./recipeDraftGenerator";
 
 export type ApproveDraftResult =
   | { notFound: true }
@@ -41,6 +42,22 @@ export interface ForceApproveTag {
   by: string;
   note: string;
   at: string;
+}
+
+/**
+ * Tags for the public recipe: only string tags are kept, and "dairy-free" is removed when an
+ * ingredient name looks like dairy (stripDairyFreeTagIfDairy). Old drafts are only type-cast, so
+ * tags / ingredients / names may be missing or non-string: those never throw, and a bad name
+ * counts as "" for matching only. Returns the names that matched (for the log).
+ */
+export function approvedDraftTags(tags: unknown, ingredients: unknown): { tags: string[]; stripped: boolean; matched: string[] } {
+  const stringTags = (Array.isArray(tags) ? tags : []).filter((t): t is string => typeof t === "string");
+  const names = (Array.isArray(ingredients) ? ingredients : []).map((g) => {
+    const name = (g as { name?: unknown } | null)?.name;
+    return { name: typeof name === "string" ? name : "" };
+  });
+  const { recipe, stripped, matched } = stripDairyFreeTagIfDairy({ tags: stringTags, ingredients: names });
+  return { tags: recipe.tags, stripped, matched };
 }
 
 /** Identical to adminRecipeDrafts.ts's old inline POST /:id/approve body. `triage`, when passed,
@@ -125,6 +142,12 @@ export async function approveRecipeDraft(
   ).nutrition;
   const guardResult = ingredientTextGuard(clean.ingredients as { quantity: number; unit: string; name: string }[]);
   const holdForReview = guardResult.suspicious || hasUnknownPlaceholder;
+  // Food safety: older pending drafts were tagged before the dairy-free guard existed — re-check here,
+  // the last step before `recipes`, so a wrong "dairy-free" tag never goes public.
+  const dairyCheck = approvedDraftTags(draft.tags, clean.ingredients);
+  if (dairyCheck.stripped) {
+    console.log("[uiu-api] dairy-free tag removed:", JSON.stringify({ draftId, matched: dairyCheck.matched }));
+  }
   const recipeDoc: Omit<Recipe, "_id"> = {
     title: clean.title,
     description: clean.description ?? "",
@@ -133,7 +156,7 @@ export async function approveRecipeDraft(
     userId: null,
     ingredients: clean.ingredients,
     steps: clean.steps,
-    tags: draft.tags as string[],
+    tags: dairyCheck.tags,
     servings: draft.servings as number,
     prepTimeMinutes: draft.prepTimeMinutes as number,
     cookTimeMinutes: draft.cookTimeMinutes as number,
