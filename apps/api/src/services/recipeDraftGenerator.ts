@@ -240,7 +240,8 @@ export function buildIdeaSpecs(
 // ---------------------------------------------------------------------------
 
 /** Same `includes` rule as the dairy-free filters (DIETARY_FILTERS, web recipeFilters), plus "_" spellings. */
-function isDairyFreeTag(tag: string): boolean {
+function isDairyFreeTag(tag: unknown): boolean {
+  if (typeof tag !== "string") return false;
   return tag.toLowerCase().replace(/[-_]/g, " ").replace(/\s+/g, " ").includes("dairy free");
 }
 
@@ -254,8 +255,8 @@ export function stripDairyFreeTagIfDairy<T extends { tags: string[]; ingredients
 ): { recipe: T; stripped: boolean; matched: string[] } {
   if (!recipe.tags.some(isDairyFreeTag)) return { recipe, stripped: false, matched: [] };
   const matched = recipe.ingredients
-    .map((g) => g.name)
-    .filter((name) => ALLERGEN_KEYWORDS.milk.some((k) => name.toLowerCase().includes(k)));
+    .map((g) => (typeof g?.name === "string" ? g.name : ""))
+    .filter((name) => name && ALLERGEN_KEYWORDS.milk.some((k) => name.toLowerCase().includes(k)));
   if (matched.length === 0) return { recipe, stripped: false, matched: [] };
   return { recipe: { ...recipe, tags: recipe.tags.filter((t) => !isDairyFreeTag(t)) }, stripped: true, matched };
 }

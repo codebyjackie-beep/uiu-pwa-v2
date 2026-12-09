@@ -6,7 +6,7 @@
  *   npx tsx apps/api/test/vegTagGuard.test.ts
  */
 import type { Db } from "mongodb";
-import { looksLikeMeatOrFish, stripVegTagsIfMeat } from "../src/services/recipeDraftGenerator";
+import { looksLikeMeatOrFish, stripDairyFreeTagIfDairy, stripVegTagsIfMeat } from "../src/services/recipeDraftGenerator";
 import { approveRecipeDraft, approvedDraftVegTags } from "../src/services/recipeDraftApproval";
 import { fridgeRecipeGenRouter, parseSaveFridgeRecipePayload } from "../src/routes/fridgeRecipeGen";
 import { reclassifiedDraftTags } from "../src/routes/adminRecipeDrafts";
@@ -75,6 +75,11 @@ eq(
 eq(
   "non-string tags do not throw",
   stripVegTagsIfMeat({ tags: [null, 5, "vegetarian", "dinner"] as unknown as string[], ingredients: [{ name: "bacon" }] }).recipe.tags,
+  [null, 5, "dinner"],
+);
+eq(
+  "dairy guard: non-string tags / names do not throw",
+  stripDairyFreeTagIfDairy({ tags: [null, 5, "dairy-free", "dinner"] as unknown as string[], ingredients: [{ name: 5 }, { name: "butter" }] as unknown as Array<{ name: string }> }).recipe.tags,
   [null, 5, "dinner"],
 );
 eq(
