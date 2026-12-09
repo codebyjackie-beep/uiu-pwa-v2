@@ -6,7 +6,7 @@
  *   npx tsx apps/api/test/vegTagGuard.test.ts
  */
 import type { Db } from "mongodb";
-import { looksLikeMeatOrFish, stripVegTagsIfMeat } from "../src/services/recipeDraftGenerator";
+import { looksLikeMeatOrFish, stripDairyFreeTagIfDairy, stripVegTagsIfMeat } from "../src/services/recipeDraftGenerator";
 import { approveRecipeDraft, approvedDraftVegTags } from "../src/services/recipeDraftApproval";
 import { fridgeRecipeGenRouter, parseSaveFridgeRecipePayload } from "../src/routes/fridgeRecipeGen";
 import { reclassifiedDraftTags } from "../src/routes/adminRecipeDrafts";
@@ -28,6 +28,7 @@ const meat = [
   "ham", "Cumberland sausages", "turkey breast", "duck legs", "fish sauce", "white fish fillets", "salmon fillet",
   "tinned tuna", "cod loin", "king prawns", "shrimp", "anchovies", "anchovy fillets", "gelatine", "gelatin leaves",
   "chorizo", "monkfish", "shellfish stock", "mussels", "squid rings", "crab meat", "lard", "beef suet",
+  "fishcakes", "fishcake", "frozen fishfingers", "fish cakes",
 ];
 for (const n of meat) eq(`meat: ${n}`, looksLikeMeatOrFish(n), true);
 
@@ -37,7 +38,7 @@ const notMeat = [
   "hamburger buns", "beef tomatoes", "beef tomato", "lamb's lettuce", "lambs lettuce", "oyster mushrooms",
   "crab apples", "duck eggs", "vegan sausages", "vegetarian bacon", "Quorn chicken pieces", "plant-based chicken",
   "meat-free mince", "mock duck", "veggie burger", "vegetable suet (vegetarian)", "vegan fish sauce", "codswallop",
-  "shamrock", "tunapple", "", "chia seeds", "vegetable stock",
+  "vegetable suet", "Vegetable Suet", "lamb’s lettuce", "lamb‘s lettuce", "shamrock", "tunapple", "", "chia seeds", "vegetable stock",
 ];
 for (const n of notMeat) eq(`not meat: ${n || "(empty)"}`, looksLikeMeatOrFish(n), false);
 
@@ -71,6 +72,16 @@ eq(
   const r = stripVegTagsIfMeat(input);
   eq("no veg tag: same object back, not stripped", [r.recipe === input, r.stripped], [true, false]);
 }
+eq(
+  "non-string tags do not throw",
+  stripVegTagsIfMeat({ tags: [null, 5, "vegetarian", "dinner"] as unknown as string[], ingredients: [{ name: "bacon" }] }).recipe.tags,
+  [null, 5, "dinner"],
+);
+eq(
+  "dairy guard: non-string tags / names do not throw",
+  stripDairyFreeTagIfDairy({ tags: [null, 5, "dairy-free", "dinner"] as unknown as string[], ingredients: [{ name: 5 }, { name: "butter" }] as unknown as Array<{ name: string }> }).recipe.tags,
+  [null, 5, "dinner"],
+);
 eq(
   "messy names do not throw",
   stripVegTagsIfMeat({ tags: ["vegetarian"], ingredients: [{ name: 5 }, { name: null }, { name: "Tuna" }] }).recipe.tags,

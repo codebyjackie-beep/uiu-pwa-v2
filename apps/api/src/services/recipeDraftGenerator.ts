@@ -240,7 +240,8 @@ export function buildIdeaSpecs(
 // ---------------------------------------------------------------------------
 
 /** Same `includes` rule as the dairy-free filters (DIETARY_FILTERS, web recipeFilters), plus "_" spellings. */
-function isDairyFreeTag(tag: string): boolean {
+function isDairyFreeTag(tag: unknown): boolean {
+  if (typeof tag !== "string") return false;
   return tag.toLowerCase().replace(/[-_]/g, " ").replace(/\s+/g, " ").includes("dairy free");
 }
 
@@ -254,8 +255,8 @@ export function stripDairyFreeTagIfDairy<T extends { tags: string[]; ingredients
 ): { recipe: T; stripped: boolean; matched: string[] } {
   if (!recipe.tags.some(isDairyFreeTag)) return { recipe, stripped: false, matched: [] };
   const matched = recipe.ingredients
-    .map((g) => g.name)
-    .filter((name) => ALLERGEN_KEYWORDS.milk.some((k) => name.toLowerCase().includes(k)));
+    .map((g) => (typeof g?.name === "string" ? g.name : ""))
+    .filter((name) => name && ALLERGEN_KEYWORDS.milk.some((k) => name.toLowerCase().includes(k)));
   if (matched.length === 0) return { recipe, stripped: false, matched: [] };
   return { recipe: { ...recipe, tags: recipe.tags.filter((t) => !isDairyFreeTag(t)) }, stripped: true, matched };
 }
@@ -265,7 +266,8 @@ export function stripDairyFreeTagIfDairy<T extends { tags: string[]; ingredients
 // ---------------------------------------------------------------------------
 
 /** "vegetarian" / "vegan" in any spelling ("Vegetarian", "vegan_friendly", "lacto-vegetarian"). Not "pescatarian". */
-function isVegTag(tag: string): boolean {
+function isVegTag(tag: unknown): boolean {
+  if (typeof tag !== "string") return false;
   const t = tag.toLowerCase().replace(/[-_]/g, " ").replace(/\s+/g, " ");
   return t.includes("vegetarian") || /\bvegan\b/.test(t);
 }
@@ -282,7 +284,7 @@ const MEAT_FISH_RE = new RegExp(
       "chickens?", "beef", "pork", "lamb", "mutton", "veal", "venison", "rabbit", "bacon", "ham", "gammon",
       "prosciutto", "pancetta", "chorizo", "salami", "pepperoni", "sausages?", "turkey", "duck", "goose",
       "lard", "suet", "gelatine?",
-      "\\w*fish", "salmon", "tuna", "cod", "haddock", "mackerel", "sardines?", "trout", "anchov(?:y|ies)",
+      "\\w*fish", "fish(?:cakes?|fingers?)", "salmon", "tuna", "cod", "haddock", "mackerel", "sardines?", "trout", "anchov(?:y|ies)",
       "prawns?", "shrimps?", "crabs?", "lobsters?", "mussels?", "clams?", "oysters?", "squid", "octopus", "scallops?",
     ].join("|") +
     ")\\b",
@@ -293,7 +295,7 @@ const MEAT_FISH_RE = new RegExp(
 const MEAT_SUBSTITUTE_RE = /\b(?:vegan|vegetarian|veggie|plant[- ]based|meat[- ]free|meatless|quorn|mock|faux|fish[- ]free)\b/i;
 
 /** Vegetarian foods that contain a meat / fish word; removed from the name before matching. */
-const VEG_HOMONYM_RE = /\b(?:beef\s*tomato(?:es)?|lamb'?s\s*lettuce|oyster\s*mushrooms?|crab\s*apples?|duck\s*eggs?)\b/gi;
+const VEG_HOMONYM_RE = /\b(?:beef\s*tomato(?:es)?|lamb['‘’`]?s\s*lettuce|vegetable\s*suet|oyster\s*mushrooms?|crab\s*apples?|duck\s*eggs?)\b/gi;
 
 /** The ingredient name looks like meat / fish / seafood (substitutes and known homonyms excluded). */
 export function looksLikeMeatOrFish(name: string): boolean {
