@@ -261,6 +261,63 @@ export function stripDairyFreeTagIfDairy<T extends { tags: string[]; ingredients
 }
 
 // ---------------------------------------------------------------------------
+// Vegetarian / vegan tag guard (same pattern as the dairy-free guard): zero subrequests.
+// ---------------------------------------------------------------------------
+
+/** "vegetarian" / "vegan" in any spelling ("Vegetarian", "vegan_friendly", "lacto-vegetarian"). Not "pescatarian". */
+function isVegTag(tag: string): boolean {
+  const t = tag.toLowerCase().replace(/[-_]/g, " ").replace(/\s+/g, " ");
+  return t.includes("vegetarian") || /\bvegan\b/.test(t);
+}
+
+/**
+ * Obvious meat / fish / seafood words, matched as whole words (optional plural), so "eggplant",
+ * "chickpeas", "graham crackers", "coconut" or "hamburger bun" never match. Deliberately narrow:
+ * no bare "meat", "steak", "mince", "goat", "stock" (coconut meat, cauliflower steak, mince pie,
+ * goat's cheese, vegetable stock).
+ */
+const MEAT_FISH_RE = new RegExp(
+  "\\b(?:" +
+    [
+      "chickens?", "beef", "pork", "lamb", "mutton", "veal", "venison", "rabbit", "bacon", "ham", "gammon",
+      "prosciutto", "pancetta", "chorizo", "salami", "pepperoni", "sausages?", "turkey", "duck", "goose",
+      "lard", "suet", "gelatine?",
+      "\\w*fish", "salmon", "tuna", "cod", "haddock", "mackerel", "sardines?", "trout", "anchov(?:y|ies)",
+      "prawns?", "shrimps?", "crabs?", "lobsters?", "mussels?", "clams?", "oysters?", "squid", "octopus", "scallops?",
+    ].join("|") +
+    ")\\b",
+  "i",
+);
+
+/** Meat-substitute words: an ingredient name with one of these is skipped ("vegan sausage", "Quorn chicken pieces"). */
+const MEAT_SUBSTITUTE_RE = /\b(?:vegan|vegetarian|veggie|plant[- ]based|meat[- ]free|meatless|quorn|mock|faux|fish[- ]free)\b/i;
+
+/** Vegetarian foods that contain a meat / fish word; removed from the name before matching. */
+const VEG_HOMONYM_RE = /\b(?:beef\s*tomato(?:es)?|lamb'?s\s*lettuce|oyster\s*mushrooms?|crab\s*apples?|duck\s*eggs?)\b/gi;
+
+/** The ingredient name looks like meat / fish / seafood (substitutes and known homonyms excluded). */
+export function looksLikeMeatOrFish(name: string): boolean {
+  if (MEAT_SUBSTITUTE_RE.test(name)) return false;
+  return MEAT_FISH_RE.test(name.replace(VEG_HOMONYM_RE, " "));
+}
+
+/**
+ * Removes any "vegetarian" / "vegan" tag when an ingredient name contains an obvious meat / fish /
+ * seafood word (looksLikeMeatOrFish). A missing tag is far less harmful than a wrong one.
+ * Non-string names never throw (treated as ""). Other tags and the recipe are unchanged.
+ */
+export function stripVegTagsIfMeat<T extends { tags: string[]; ingredients: Array<{ name: unknown }> }>(
+  recipe: T,
+): { recipe: T; stripped: boolean; matched: string[] } {
+  if (!recipe.tags.some(isVegTag)) return { recipe, stripped: false, matched: [] };
+  const matched = recipe.ingredients
+    .map((g) => (typeof g?.name === "string" ? g.name : ""))
+    .filter((name) => name && looksLikeMeatOrFish(name));
+  if (matched.length === 0) return { recipe, stripped: false, matched: [] };
+  return { recipe: { ...recipe, tags: recipe.tags.filter((t) => !isVegTag(t)) }, stripped: true, matched };
+}
+
+// ---------------------------------------------------------------------------
 // Title dedup — rough case-insensitive/substring comparison, per the handoff.
 // ---------------------------------------------------------------------------
 

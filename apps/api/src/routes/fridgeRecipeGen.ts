@@ -22,7 +22,7 @@ import { buildAliasIndex, resolve } from "../services/ingredientResolver";
 import { costRecipe } from "../services/recipeCost";
 import { computeRecipeNutrition } from "../services/nutritionGrams";
 import { findRecipePhoto, type PexelsEnv } from "../services/pexels";
-import { stripDairyFreeTagIfDairy } from "../services/recipeDraftGenerator";
+import { stripDairyFreeTagIfDairy, stripVegTagsIfMeat } from "../services/recipeDraftGenerator";
 
 type FridgeRecipeGenEnv = DbEnv & OpenRouterEnv & PexelsEnv;
 
@@ -56,7 +56,8 @@ fridgeRecipeGenRouter.post("/generate-from-fridge", async (c) => {
     }
     const ingredients: RecipeIngredient[] = parsed.ingredients.map((ing) => ({ name: ing.name, quantity: ing.quantity, unit: ing.unit }));
     // Same dairy-free guard as the daily draft job, so the review screen never shows a wrong tag.
-    const recipe: GeneratedRecipe = stripDairyFreeTagIfDairy({ ...parsed, ingredients }).recipe;
+    // Plus the vegetarian/vegan guard (obvious meat / fish ingredient).
+    const recipe: GeneratedRecipe = stripVegTagsIfMeat(stripDairyFreeTagIfDairy({ ...parsed, ingredients }).recipe).recipe;
     const body: ApiResponse<GeneratedRecipe> = { ok: true, data: recipe };
     return c.json(body);
   } catch (err) {
@@ -68,7 +69,7 @@ fridgeRecipeGenRouter.post("/generate-from-fridge", async (c) => {
 
 /**
  * Validates a /save-fridge-recipe body and builds the recipe to insert. Pure (no DB), exported for tests.
- * The dairy-free tag guard always runs, whatever tags the client sent.
+ * The dairy-free and vegetarian/vegan tag guards always run, whatever tags the client sent.
  */
 export function parseSaveFridgeRecipePayload(p: Record<string, unknown>): { ok: true; recipe: GeneratedRecipe } | { ok: false; message: string } {
   const title = p.title;
@@ -96,7 +97,7 @@ export function parseSaveFridgeRecipePayload(p: Record<string, unknown>): { ok: 
 
   // The client sends the tags back from the review screen, so re-run the dairy-free guard here:
   // this recipe goes straight into the public library with no admin review.
-  const recipe: GeneratedRecipe = stripDairyFreeTagIfDairy({
+  const dairyGuarded: GeneratedRecipe = stripDairyFreeTagIfDairy({
     title: title.trim(),
     description: typeof p.description === "string" ? p.description : "",
     ingredients,
@@ -107,6 +108,8 @@ export function parseSaveFridgeRecipePayload(p: Record<string, unknown>): { ok: 
     prepTimeMinutes: Number(p.prepTimeMinutes) || 0,
     cookTimeMinutes: Number(p.cookTimeMinutes) || 0,
   }).recipe;
+  // Same for "vegetarian" / "vegan" when an ingredient is obvious meat / fish.
+  const recipe: GeneratedRecipe = stripVegTagsIfMeat(dairyGuarded).recipe;
   return { ok: true, recipe };
 }
 

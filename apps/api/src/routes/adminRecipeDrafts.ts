@@ -16,7 +16,7 @@ import { forceApproveRecipeDraft, parseBy, parseNote, reopenRecipeDraft } from "
 import { APPLY_CHUNK_MAX, applyTriageChunk, isValidBatchId, newBatchId, planTriage, rollbackTriageBatch } from "../services/recipeDraftTriage";
 import { parseStepsPatch } from "../services/recipeSteps";
 import { buildTagClassifyPrompt } from "../services/recipeTagClassifyPrompt";
-import { stripDairyFreeTagIfDairy } from "../services/recipeDraftGenerator";
+import { stripDairyFreeTagIfDairy, stripVegTagsIfMeat } from "../services/recipeDraftGenerator";
 
 export const adminRecipeDraftsRouter = new Hono<{ Bindings: DailyRecipeDraftEnv & PexelsEnv & { ADMIN_TOKEN: string } }>();
 
@@ -203,14 +203,15 @@ interface BackfillTagsAndImagesSummary {
 
 /**
  * Tags to store after an LLM re-classify of a recipe_drafts doc: the model's string tags (or the
- * old tags if it gave none), then the same dairy-free guard as the daily draft job. Tolerates
+ * old tags if it gave none), then the same dairy-free and vegetarian/vegan guards as the daily draft job. Tolerates
  * messy old drafts (non-string tags / ingredient names) instead of throwing. Exported for tests.
  */
 export function reclassifiedDraftTags(modelTags: unknown, oldTags: string[], ingredients: unknown): string[] {
   const base = Array.isArray(modelTags) ? modelTags : oldTags;
   const tags = base.filter((t): t is string => typeof t === "string");
   const names = (Array.isArray(ingredients) ? ingredients : []).map((g) => ({ name: String((g as { name?: unknown } | null)?.name ?? "") }));
-  const guarded = stripDairyFreeTagIfDairy({ tags, ingredients: names }).recipe.tags;
+  const dairyGuarded = stripDairyFreeTagIfDairy({ tags, ingredients: names }).recipe;
+  const guarded = stripVegTagsIfMeat(dairyGuarded).recipe.tags;
   // Same array back when nothing changed: the summary's "succeeded" count compares by reference.
   const unchanged = guarded.length === oldTags.length && guarded.every((t, i) => t === oldTags[i]);
   return unchanged ? oldTags : guarded;

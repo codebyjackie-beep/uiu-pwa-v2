@@ -21,7 +21,7 @@ import type { OpenRouterEnv } from "./openrouter";
 import { findSameDishLLM } from "./sameDish";
 import { sanitizeRecipeText, stripRecipePlaceholders } from "./recipeTextSanitize";
 import { normalizeRecipeSteps, stepsAreNormalized } from "./recipeSteps";
-import { stripDairyFreeTagIfDairy } from "./recipeDraftGenerator";
+import { stripDairyFreeTagIfDairy, stripVegTagsIfMeat } from "./recipeDraftGenerator";
 
 export type ApproveDraftResult =
   | { notFound: true }
@@ -57,6 +57,17 @@ export function approvedDraftTags(tags: unknown, ingredients: unknown): { tags: 
     return { name: typeof name === "string" ? name : "" };
   });
   const { recipe, stripped, matched } = stripDairyFreeTagIfDairy({ tags: stringTags, ingredients: names });
+  return { tags: recipe.tags, stripped, matched };
+}
+
+/**
+ * Removes "vegetarian" / "vegan" when an ingredient name is obvious meat / fish (stripVegTagsIfMeat).
+ * Same tolerance as approvedDraftTags: messy old-draft data never throws.
+ */
+export function approvedDraftVegTags(tags: unknown, ingredients: unknown): { tags: string[]; stripped: boolean; matched: string[] } {
+  const stringTags = (Array.isArray(tags) ? tags : []).filter((t): t is string => typeof t === "string");
+  const names = (Array.isArray(ingredients) ? ingredients : []).map((g) => ({ name: (g as { name?: unknown } | null)?.name }));
+  const { recipe, stripped, matched } = stripVegTagsIfMeat({ tags: stringTags, ingredients: names });
   return { tags: recipe.tags, stripped, matched };
 }
 
@@ -148,6 +159,11 @@ export async function approveRecipeDraft(
   if (dairyCheck.stripped) {
     console.log("[uiu-api] dairy-free tag removed:", JSON.stringify({ draftId, matched: dairyCheck.matched }));
   }
+  // Same last-step re-check for "vegetarian" / "vegan" (obvious meat / fish ingredient).
+  const vegCheck = approvedDraftVegTags(dairyCheck.tags, clean.ingredients);
+  if (vegCheck.stripped) {
+    console.log("[uiu-api] vegetarian/vegan tag removed:", JSON.stringify({ draftId, matched: vegCheck.matched }));
+  }
   const recipeDoc: Omit<Recipe, "_id"> = {
     title: clean.title,
     description: clean.description ?? "",
@@ -156,7 +172,7 @@ export async function approveRecipeDraft(
     userId: null,
     ingredients: clean.ingredients,
     steps: clean.steps,
-    tags: dairyCheck.tags,
+    tags: vegCheck.tags,
     servings: draft.servings as number,
     prepTimeMinutes: draft.prepTimeMinutes as number,
     cookTimeMinutes: draft.cookTimeMinutes as number,
