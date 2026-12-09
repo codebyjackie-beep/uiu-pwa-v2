@@ -20,6 +20,7 @@ import {
   savePendingQueue,
   selectPriorityGapTargets,
   stripDairyFreeTagIfDairy,
+  stripVegTagsIfMeat,
   ROTATION_CUISINES,
   ROTATION_DIETS,
   type DraftQueue,
@@ -272,7 +273,12 @@ export async function dailyRecipeDraft(env: DailyRecipeDraftEnv, dryRun = false)
         if (dairyCheck.stripped) {
           console.log("[uiu-api] dairy-free tag removed:", JSON.stringify({ candidate: sanitized.recipe.title, matched: dairyCheck.matched }));
         }
-        const candidate = dairyCheck.recipe;
+        // Same idea for "vegetarian" / "vegan": strip them when an ingredient is obvious meat / fish.
+        const vegCheck = stripVegTagsIfMeat(dairyCheck.recipe);
+        if (vegCheck.stripped) {
+          console.log("[uiu-api] vegetarian/vegan tag removed:", JSON.stringify({ candidate: sanitized.recipe.title, matched: vegCheck.matched }));
+        }
+        const candidate = vegCheck.recipe;
         const draftedMatch = findTitleMatch(candidate.title, usedTitlesThisRun);
         if (draftedMatch) {
           stats.draftSkips[draftedMatch.rule] += 1;
