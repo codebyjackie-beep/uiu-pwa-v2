@@ -38,7 +38,7 @@ export function authUrl(kind: "sign-up" | "sign-in", returnTo: string): string {
  * straight back), so the tapped link flips to "Loading…" and ignores further taps until the route changes. A 10 s timer re-enables it
  * in case the navigation never completes.
  */
-function AuthLink({ href, className, children }: { href: string; className: string; children: React.ReactNode }) {
+export function AuthLink({ href, className, children }: { href: string; className: string; children: React.ReactNode }) {
   const [loading, setLoading] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => () => { if (timer.current) clearTimeout(timer.current); }, []);

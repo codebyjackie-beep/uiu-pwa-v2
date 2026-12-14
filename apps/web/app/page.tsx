@@ -3,6 +3,7 @@ import { redirect } from "next/navigation";
 import { auth, currentUser } from "@clerk/nextjs/server";
 import { cookies } from "next/headers";
 import { GUEST_COOKIE } from "./lib/guestCookie";
+import { guestWelcomePath } from "./lib/premiumPlan";
 import { formatTotalWithIncomplete, type MealPlanSetDetail, type MealPlanSetSummary, type RecipeListPage } from "@uiu/shared";
 import { apiGet, apiPost } from "./lib/api";
 import { dayIndexLabel, todayDayIndex } from "./lib/dates";
@@ -36,11 +37,12 @@ function whenLabel(days: number): string {
   return `In ${days} days`;
 }
 
-export default async function Home() {
+export default async function Home({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   const { userId, getToken } = await auth();
   // Guest mode: a signed-out first visit is the welcome page; a guest who has already used the app (guest cookie) gets Home.
+  // The query string goes with them, so UTM tags on links in social posts survive the redirect.
   const isGuest = !userId;
-  if (isGuest && !(await cookies()).get(GUEST_COOKIE)) redirect("/how-it-works");
+  if (isGuest && !(await cookies()).get(GUEST_COOKIE)) redirect(guestWelcomePath(await searchParams));
 
   const user = isGuest ? null : await currentUser();
   if (user) {
