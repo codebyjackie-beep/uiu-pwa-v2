@@ -32,7 +32,9 @@ check("yearly price", PREMIUM_PRICES.year.label === "£24.99");
 const amount = (label: string) => Number(label.replace("£", ""));
 const saving = Math.round((1 - amount(PREMIUM_PRICES.year.label) / (amount(PREMIUM_PRICES.month.label) * 12)) * 100);
 check("yearly saving note matches the arithmetic", PREMIUM_PRICES.year.note === `Save ${saving}%`, saving);
-check("perks are listed", PREMIUM_PERKS.length === 8, PREMIUM_PERKS.length);
+check("perks are listed", PREMIUM_PERKS.length === 7, PREMIUM_PERKS.length);
+// Cook mode has steps and timers only — there is no AI assistant to sell.
+check("no perk advertises a cook-mode assistant", !PREMIUM_PERKS.some((p) => /cook.?mode/i.test(p)), PREMIUM_PERKS);
 
 // Same rule as the guest banner: space is reserved (invisible) while Clerk is still loading, so nothing shifts.
 check("signed-out, resolved → shown", signUpCardState({ isSignedIn: false, authResolved: true }) === "shown");

@@ -18,7 +18,6 @@ export const PREMIUM_PERKS = [
   "Recipe import from links, photos and videos",
   "Fridge-to-recipe",
   "Meal photo logging",
-  "Cook-mode AI assistant",
 ];
 
 export const TRIAL_LINE = `Every new account gets ${PREMIUM_TRIAL_DAYS} days of full Premium. No card needed.`;
