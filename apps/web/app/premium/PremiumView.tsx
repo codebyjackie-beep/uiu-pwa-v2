@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import type { ApiResponse, MyPlan, PremiumFeature } from "@uiu/shared";
+import { PREMIUM_PERKS as PERKS, PREMIUM_PRICES as PRICES } from "../lib/premiumPlan";
 import styles from "./premium.module.css";
 
 const FEATURE_LABELS: Record<PremiumFeature, string> = {
@@ -17,23 +18,7 @@ const FEATURE_LABELS: Record<PremiumFeature, string> = {
 
 const FEATURE_ORDER: PremiumFeature[] = ["coach", "fridge_recipe", "receipt_scan", "video_import", "ai_other", "meal_plan_wizard", "barcode"];
 
-const PERKS = [
-  "AI Nutrition Coach",
-  "AI meal plan wizard",
-  "Barcode scanning",
-  "Fridge photo and receipt scanning",
-  "Recipe import from links, photos and videos",
-  "Fridge-to-recipe",
-  "Meal photo logging",
-  "Cook-mode AI assistant",
-];
-
 type Interval = "month" | "year";
-
-const PRICES: Record<Interval, { label: string; per: string; note?: string }> = {
-  month: { label: "£2.99", per: "per month" },
-  year: { label: "£24.99", per: "per year", note: "Save 30%" },
-};
 
 function formatDate(iso: string | null | undefined): string | null {
   if (!iso) return null;

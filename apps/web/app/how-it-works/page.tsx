@@ -3,6 +3,7 @@ import Link from "next/link";
 import { auth } from "@clerk/nextjs/server";
 import { HOW_IT_WORKS } from "../lib/onboardingContent";
 import { StickySignUpBar } from "./StickySignUpBar";
+import { PREMIUM_PERKS, PREMIUM_PRICES, TRIAL_LINE } from "../lib/premiumPlan";
 
 /**
  * cc_prompt_welcome_page_v2.md — public intro page for signed-out visitors (also reachable
@@ -134,7 +135,33 @@ export default async function HowItWorksPage() {
         </div>
       </section>
 
-      <section className="hiw-feature">
+      <section className="hiw-feature" id="premium">
+        <div className="hiw-feature__inner hiw-feature__inner--stack">
+          <h2 className="hiw-feature__title">UseItUp Premium</h2>
+          <p className="hiw-feature__subtitle">
+            UseItUp is free to use, and Premium adds the features below. {TRIAL_LINE}
+          </p>
+          <ul className="hiw-prices">
+            {Object.values(PREMIUM_PRICES).map((price) => (
+              <li className="hiw-prices__item" key={price.per}>
+                <span className="hiw-prices__amount">{price.label}</span>
+                <span className="hiw-prices__per">{price.per}</span>
+                {price.note ? <span className="hiw-prices__note">{price.note}</span> : null}
+              </li>
+            ))}
+          </ul>
+          <ul className="hiw-perks">
+            {PREMIUM_PERKS.map((perk) => (
+              <li className="hiw-perks__item" key={perk}>
+                {perk}
+              </li>
+            ))}
+          </ul>
+          <p className="hiw-prices__small">Cancel any time. Some Premium features have monthly usage limits.</p>
+        </div>
+      </section>
+
+      <section className="hiw-feature hiw-feature--tinted">
         <div className="hiw-final__inner">
           <h2 className="hiw-feature__title">Ready to use it up?</h2>
           {userId ? (

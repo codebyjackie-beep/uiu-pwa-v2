@@ -15,6 +15,7 @@ import {
 } from "../../../lib/ingredientPages";
 import { RecipeHubList, RecipeHubNav } from "../../RecipeHubList";
 import { hubNavGroups } from "../../../lib/recipeHubRegistry";
+import { SignUpCard } from "../../../components/SignUpCard";
 
 const DEFAULT_OG_IMAGE = "/og-image.png?v=1";
 
@@ -105,6 +106,8 @@ export default async function IngredientHubPage({ params }: Params) {
         <p>{hub.members.length} recipes</p>
         <p className="recipes-page__intro">{meta.intro}</p>
       </div>
+
+      <SignUpCard returnTo={ingredientHubPath(def.slug)} />
 
       <RecipeHubList recipes={hub.cards} />
 
