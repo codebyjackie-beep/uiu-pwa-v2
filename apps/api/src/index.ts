@@ -20,8 +20,8 @@ import { recipeBrowseStateRouter } from "./routes/recipeBrowseState";
 import { precomputeRecipeCosts } from "./jobs/precomputeRecipeCosts";
 import { anomalyAlertText } from "./jobs/recipeCostGate";
 import { dailyRecipeDraft } from "./jobs/dailyRecipeDraft";
-import { classifyDraftRun, SUBREQUEST_BUDGET, triageItemLimit } from "./jobs/dailyRecipeDraftOutcome";
-import { AUTO_TRIAGE_MAX_PER_RUN, dailyAutoTriage } from "./jobs/dailyAutoTriage";
+import { classifyDraftRun } from "./jobs/dailyRecipeDraftOutcome";
+import { AUTO_TRIAGE_CRON_SCHEDULE, runAutoTriageCron } from "./jobs/autoTriageCron";
 import { runDiagnostics } from "./jobs/pwaDiagnostics";
 import { sendTelegram } from "./services/telegram";
 import { runAffiliateCron } from "./jobs/igContentAgent";
@@ -286,7 +286,9 @@ export default {
       );
       return;
     }
-    if (event.cron === "0 9 * * *") {
+    if (event.cron === AUTO_TRIAGE_CRON_SCHEDULE) {
+      // Auto-triage pending drafts (jobs/autoTriageCron.ts) — no-op unless AUTO_TRIAGE_CRON = "true".
+      ctx.waitUntil(runAutoTriageCron(env));
       // cc_prompt_affiliate_cadence.md, 2026-09-02: organic generation moved to manual-trigger-only
       // (POST /api/admin/ig-content-batch-run, Jackie fires it herself) — this fire is now JUST the
       // IG token expiry check. Kept on its own long-standing schedule rather than folding into the
@@ -367,13 +369,9 @@ export default {
       return;
     }
     if (event.cron === "0 7 * * *") {
-      // Draft job + auto-triage + Telegram share ONE invocation's subrequest cap (50). Triage only
-      // gets what the draft job left over; if the draft job threw, assume it used its full budget.
-      let draftSubrequestsUsed = SUBREQUEST_BUDGET;
       ctx.waitUntil(
         dailyRecipeDraft(env, false)
           .then((summary) => {
-            draftSubrequestsUsed = summary.stats.subrequestsUsed;
             // Same "resolves normally with zero output" risk as igContentAgent — each spec's
             // OpenRouter/Spoonacular calls are caught per-attempt inside dailyRecipeDraft, so a
             // billing/API outage shows up as created:0 here, not a rejection. classifyDraftRun()
@@ -401,27 +399,6 @@ export default {
             console.error("[uiu-api] cron dailyRecipeDraft failed:", errorMessage);
             return recordCronRun(env, { jobName: "dailyRecipeDraft", ok: false, errorMessage }).catch(() => {});
           })
-          // Then auto-triage pending drafts (jobs/dailyAutoTriage.ts) — no-op unless AUTO_TRIAGE_CRON = "true".
-          .then(() => {
-            const maxItems = triageItemLimit(draftSubrequestsUsed, AUTO_TRIAGE_MAX_PER_RUN);
-            console.log("[uiu-api] cron dailyAutoTriage budget:", JSON.stringify({ draftSubrequestsUsed, maxItems }));
-            return dailyAutoTriage(env, maxItems);
-          })
-          .then((t) => {
-            console.log("[uiu-api] cron dailyAutoTriage:", JSON.stringify(t));
-            return recordCronRun(env, {
-              jobName: "dailyAutoTriage",
-              ok: true,
-              itemsProcessed: t.approved + t.rejected + t.needsReview,
-              reason: t.skipped === "subrequest budget" ? "skipped_budget" : t.skipped ? "skipped" : undefined,
-              note: t.skipped ? `skipped: ${t.skipped}${t.skipped === "subrequest budget" ? ` (draft job used ~${draftSubrequestsUsed} subrequests)` : ""}` : undefined,
-            }).catch(() => {});
-          })
-          .catch((err) => {
-            const errorMessage = err instanceof Error ? err.message : String(err);
-            console.error("[uiu-api] cron dailyAutoTriage failed:", errorMessage);
-            return recordCronRun(env, { jobName: "dailyAutoTriage", ok: false, errorMessage }).catch(() => {});
-          }),
       );
       return;
     }
