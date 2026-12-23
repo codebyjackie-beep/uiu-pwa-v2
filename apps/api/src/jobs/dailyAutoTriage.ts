@@ -28,8 +28,7 @@ export interface DailyAutoTriageSummary {
 }
 
 /**
- * `maxItems` (2026-11-24): the 07:00 cron passes what's left of the per-invocation subrequest cap
- * after dailyRecipeDraft (triageItemLimit in jobs/dailyRecipeDraftOutcome.ts). 0 = skip before
+ * `maxItems`: the 09:00 cron passes AUTO_TRIAGE_CRON_MAX_ITEMS (jobs/autoTriageCron.ts). 0 = skip before
  * any external call. Omitted = AUTO_TRIAGE_MAX_PER_RUN (unchanged behaviour).
  */
 export async function dailyAutoTriage(env: DailyAutoTriageEnv, maxItems: number = AUTO_TRIAGE_MAX_PER_RUN): Promise<DailyAutoTriageSummary> {

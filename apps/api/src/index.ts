@@ -290,8 +290,8 @@ export default {
       // Auto-triage pending drafts (jobs/autoTriageCron.ts) — no-op unless AUTO_TRIAGE_CRON = "true".
       ctx.waitUntil(runAutoTriageCron(env));
       // cc_prompt_affiliate_cadence.md, 2026-09-02: organic generation moved to manual-trigger-only
-      // (POST /api/admin/ig-content-batch-run, Jackie fires it herself) — this fire is now JUST the
-      // IG token expiry check. Kept on its own long-standing schedule rather than folding into the
+      // (POST /api/admin/ig-content-batch-run, Jackie fires it herself) — the IG side of this fire is now
+      // just the token expiry check. Kept on its own long-standing schedule rather than folding into the
       // new affiliate cron below so retiming one doesn't retime the other.
       if (env.IG_AUTOMATION_PAUSED !== "true") ctx.waitUntil(
         checkIgTokenHealth(env).catch((err) => {

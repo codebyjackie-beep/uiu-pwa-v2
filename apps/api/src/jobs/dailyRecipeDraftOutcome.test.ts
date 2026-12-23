@@ -7,16 +7,11 @@ import {
   MAX_REFILL_ROUNDS,
   MAX_REFILL_SPECS,
   PEXELS_RESERVE,
-  INVOCATION_SUBREQUEST_CAP,
-  INVOCATION_SAFETY_MARGIN,
   isModelOutputError,
   recordError,
   refillCount,
   SUBREQUEST_BUDGET,
   SubrequestBudget,
-  TRIAGE_FIXED_COST,
-  TRIAGE_PER_ITEM_WORST_CASE,
-  triageItemLimit,
 } from "./dailyRecipeDraftOutcome";
 
 let fail = 0;
@@ -200,23 +195,6 @@ eq("refill: api error → 0", refillCount({ target: 3, created: 0, roundsDone: 0
   const d = classifyDraftRun({ created: 0, target: 3, alreadyCompletedToday: false, stats }).detail;
   eq("detail.daySpecsSkipped", d?.daySpecsSkipped, 3);
   eq("detail.refillSpecsSkipped", d?.refillSpecsSkipped, 2);
-}
-
-// --- A: triage gets only what the draft job left of the 50 cap ---
-{
-  const per = TRIAGE_PER_ITEM_WORST_CASE;
-  const fixed = INVOCATION_SAFETY_MARGIN + TRIAGE_FIXED_COST;
-  eq("triage: draft used 0 → capped at max 10", triageItemLimit(0, 10), Math.min(10, Math.floor((INVOCATION_SUBREQUEST_CAP - fixed) / per)));
-  eq("triage per-item worst case = 6", per, 6);
-  eq("triage: draft used 0 → 7", triageItemLimit(0, 10), 7);
-  eq("triage: Rex counterexample draft 4 → 6 (4+36+1=41)", triageItemLimit(4, 10), 6);
-  eq("triage: draft used 15 → 4", triageItemLimit(15, 10), 4);
-  eq("triage: draft used full 39 → 0 (skip)", triageItemLimit(SUBREQUEST_BUDGET, 10), 0);
-  for (let used = 0; used <= SUBREQUEST_BUDGET; used++) {
-    const n = triageItemLimit(used, 10);
-    if (used + TRIAGE_FIXED_COST + n * per > INVOCATION_SUBREQUEST_CAP - INVOCATION_SAFETY_MARGIN) eq(`triage: total under cap at used=${used}`, false, true);
-  }
-  eq("triage: total under cap for all draft spends", true, true);
 }
 
 console.log(fail === 0 ? "\nALL PASS" : `\n${fail} FAIL`);

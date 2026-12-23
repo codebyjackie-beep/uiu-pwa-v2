@@ -10,7 +10,11 @@ import { dailyAutoTriage, type DailyAutoTriageEnv, type DailyAutoTriageSummary }
 
 /** Shares the 09:00 UTC trigger with the light daily clean-up jobs, two hours after the draft job. */
 export const AUTO_TRIAGE_CRON_SCHEDULE = "0 9 * * *";
-/** About one day's worth of new drafts. Also fits the 50-subrequest cap next to the clean-up jobs. */
+/**
+ * About one day's worth of new drafts. Worst case in this invocation: triage 3 x 6 + 1 = 19, plus 4
+ * for the IG token check if unpaused (2 token reads + 2 Telegram) = 23, under the 50 cap minus 5.
+ * The other 09:00 jobs (media purge, guest clean-up) only use the database, in fixed-size loops.
+ */
 export const AUTO_TRIAGE_CRON_MAX_ITEMS = 3;
 
 type RunRecord = Parameters<typeof recordCronRun>[1];
