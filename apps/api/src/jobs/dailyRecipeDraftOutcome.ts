@@ -8,8 +8,6 @@
  * ok:false "check wrangler tail" with no reason. All-dedup is now ok:true reason "all_deduped";
  * only real Spoonacular/OpenRouter API errors (HTTP status / network) make a 0-created run ok:false.
  * Model-output errors (no content, bad JSON, wrong shape) are counted separately and never fail the run.
- * - triageItemLimit: the 07:00 invocation also runs dailyAutoTriage, which shares the same
- *   per-invocation subrequest cap, so triage only gets what the draft job left over.
  */
 import type { RotationIdeaSpec } from "../services/recipeDraftGenerator";
 
@@ -101,9 +99,8 @@ export const MAX_REFILL_SPECS = 6;
 /**
  * Draft-job subrequest budget, shared by the day's specs AND all refill specs. 39 = the worst
  * case the draft job alone was already sized for (3 specs x 3 attempts x 4 + 3 Pexels). Refill
- * never raises the DRAFT JOB's worst case. The whole 07:00 invocation (draft + dailyAutoTriage +
- * Telegram) is kept under Cloudflare's 50/invocation cap (hit live 2026-08-04) by triageItemLimit():
- * triage only gets what the draft job left over.
+ * never raises the DRAFT JOB's worst case. Keeps the draft job under Cloudflare's
+ * 50/invocation cap (hit live 2026-08-04). dailyAutoTriage runs in its own 09:00 invocation.
  */
 export const SUBREQUEST_BUDGET = 39;
 /** Worst-case cost of one attempt: Spoonacular (x2 if its 429 retry fires) + OpenRouter draft + same-dish check. */
@@ -201,7 +198,7 @@ export function buildRefillSpecs(cuisines: readonly string[], diets: readonly st
 }
 
 // ---------------------------------------------------------------------------
-// Whole-invocation cap: dailyRecipeDraft + dailyAutoTriage run in the same 07:00 cron fire
+// Per-invocation subrequest cap and auto-triage costs (used by jobs/autoTriageCron.ts)
 // ---------------------------------------------------------------------------
 
 /** Cloudflare per-invocation subrequest cap (observed live 2026-08-04). */
@@ -216,15 +213,6 @@ export const INVOCATION_SAFETY_MARGIN = 5;
 export const TRIAGE_PER_ITEM_WORST_CASE = 6;
 /** Triage fixed cost: one Telegram message (summary or sanity-gate warning). */
 export const TRIAGE_FIXED_COST = 1;
-
-/**
- * How many drafts dailyAutoTriage may process after the draft job used `draftSubrequestsUsed`
- * subrequests in the same invocation. 0 = skip triage this run (recorded as skipped_budget).
- */
-export function triageItemLimit(draftSubrequestsUsed: number, maxPerRun: number): number {
-  const left = INVOCATION_SUBREQUEST_CAP - INVOCATION_SAFETY_MARGIN - TRIAGE_FIXED_COST - Math.max(0, draftSubrequestsUsed);
-  return Math.max(0, Math.min(maxPerRun, Math.floor(left / TRIAGE_PER_ITEM_WORST_CASE)));
-}
 
 // ---------------------------------------------------------------------------
 // cron_run_log classification
