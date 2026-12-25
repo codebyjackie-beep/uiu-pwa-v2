@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import { notFound, redirect } from "next/navigation";
 import type { RecipeDetail, RecipeDetailCostLine } from "@uiu/shared";
 import { apiGet } from "../../../lib/api";
@@ -20,6 +21,9 @@ function lineFor(recipe: RecipeDetail, ingredient: RecipeDetail["ingredients"][n
 function cleanStep(raw: string): string {
   return raw.replace(/^\s*(step\s*\d+\s*[:.)-]?|\d+\s*[.)-])\s*/i, "").trim();
 }
+
+// Cook mode repeats the recipe page, so keep it out of search results; links are still followed.
+export const metadata: Metadata = { robots: { index: false, follow: true } };
 
 export default async function CookPage({ params }: { params: Promise<{ id: string }> }) {
   // SEO PR3: accepts "<slug>-<id>" and the old bare "<id>" (no redirect here). The parsed id — not the
