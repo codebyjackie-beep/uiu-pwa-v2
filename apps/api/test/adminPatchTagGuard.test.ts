@@ -29,5 +29,10 @@ eq("messy data does not throw", guardedPatchTags({ ingredients: [null, {}, { nam
 eq("non-array tags ignored", guardedPatchTags({ tags: "vegan" }, stored), null);
 eq("missing stored tags", guardedPatchTags({ ingredients: ing("milk") }, {}), null);
 
+// The admin form re-sends tags + ingredients on a title-only save.
+const coconut = { tags: ["dairy-free", "quick"], ingredients: ing("coconut milk", "rice") };
+eq("unchanged resend leaves tags alone", guardedPatchTags({ tags: ["quick", "dairy-free"], ingredients: ing("rice", "coconut milk") }, coconut), null);
+eq("changed ingredients still checked", guardedPatchTags({ tags: coconut.tags, ingredients: ing("coconut milk", "rice", "peas") }, coconut), ["quick"]);
+
 console.log(`${passes} passed, ${failures} failed`);
 process.exit(failures ? 1 : 0);
