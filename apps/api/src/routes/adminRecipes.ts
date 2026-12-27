@@ -14,6 +14,7 @@ import { withDb, getMongoModule, type DbEnv } from "../db";
 import { findRecipePhoto, type PexelsEnv } from "../services/pexels";
 import { requireAdmin } from "../adminAuth";
 import { parseStepsPatch } from "../services/recipeSteps";
+import { stripDairyFreeTagIfDairy, stripVegTagsIfMeat } from "../services/recipeDraftGenerator";
 
 export const adminRecipesRouter = new Hono<{ Bindings: DbEnv & { ADMIN_TOKEN: string } & PexelsEnv }>();
 
@@ -84,6 +85,25 @@ adminRecipesRouter.get("/:id", async (c) => {
 
 /** Edit a live recipe's content in place. Always `updateOne` against the existing _id —
  * never insertOne, never touches _id — so meal_plans/recipe_cost recipeId references stay valid. */
+/**
+ * Food-safety guard for an edit to a live recipe: checks the merged result (stored recipe + patch) and
+ * returns the tags to store when a "dairy-free" / "vegetarian" / "vegan" tag has to be removed, else null.
+ * Edits that touch neither tags nor ingredients are left alone. Exported for tests.
+ */
+export function guardedPatchTags(
+  patch: { tags?: unknown; ingredients?: unknown },
+  existing: Record<string, unknown>,
+): string[] | null {
+  if (!("tags" in patch) && !("ingredients" in patch)) return null;
+  const tags = "tags" in patch ? patch.tags : existing.tags;
+  if (!Array.isArray(tags)) return null;
+  const ingredients = "ingredients" in patch ? patch.ingredients : existing.ingredients;
+  const names = (Array.isArray(ingredients) ? ingredients : []).map((g) => ({ name: String((g as { name?: unknown } | null)?.name ?? "") }));
+  const dairyGuarded = stripDairyFreeTagIfDairy({ tags: tags as string[], ingredients: names }).recipe;
+  const guarded = stripVegTagsIfMeat(dairyGuarded).recipe.tags;
+  return guarded.length === tags.length ? null : guarded;
+}
+
 adminRecipesRouter.patch("/:id", async (c) => {
   const { ObjectId } = await getMongoModule();
   const id = c.req.param("id");
@@ -131,11 +151,15 @@ adminRecipesRouter.patch("/:id", async (c) => {
       const existing = await db.collection("recipes").findOne({ _id: new ObjectId(id) });
       if (!existing) return { notFound: true as const };
 
+      const safeTags = guardedPatchTags(patch, existing);
+      if (safeTags) console.log("[uiu-api] admin-recipes patch removed unsafe diet tag:", id);
+
       await db.collection("recipes").updateOne(
         { _id: new ObjectId(id) },
         {
           $set: {
             ...(patch as unknown as Document),
+            ...(safeTags ? { tags: safeTags } : {}),
             ...(guardFlag?.suspicious ? { needs_review: true } : {}),
             updatedAt: new Date().toISOString(),
           },
