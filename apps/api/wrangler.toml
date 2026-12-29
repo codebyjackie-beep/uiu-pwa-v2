@@ -152,10 +152,8 @@ RECIPE_DRAFTS_PER_DAY = "3"
 #                            cron was written "0 3 * * 1" but Cloudflare weekday 1 = SUNDAY, so it fired on Sundays and the kick-off
 #                            saw "not a Monday". Fixed 2026-10-19 (cron names) + a Telegram wrong-day alert in maybeStartScheduledRun.
 #   PRICE_REFRESH_DOCS_PER_FIRE docs fetched per "15 * * * *" invocation (<= 2 Serper subrequests each; 25 -> ~50 of the 10,000 cap).
-# TEMPORARILY "weekly" (Jackie 2026-10-16, cloud decision 39): Serper credits were bought 2026-07-04 and EXPIRE 2027-01-04
-# (23,875 left) — monthly would burn only ~2,240 before then. Weekly ~1,120/run x 11 Mondays (10-19 .. 12-28) ~ 12,320 (now 10-26 .. 12-28 = 10 runs ~ 11,200).
-# After 2027-01-04 (credits expired / topped up) change this back to "monthly".
-PRICE_REFRESH_SCHEDULE = "weekly"
+# "weekly" ran 2026-10-16 to 2026-12-28 to use up Serper credits that expire 2027-01-04; back to "monthly" after that.
+PRICE_REFRESH_SCHEDULE = "monthly"
 PRICE_REFRESH_AUTO_WRITE = "true"
 PRICE_REFRESH_DOCS_PER_FIRE = "25"
 
