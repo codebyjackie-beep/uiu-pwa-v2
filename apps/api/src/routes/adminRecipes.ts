@@ -14,6 +14,7 @@ import { withDb, getMongoModule, type DbEnv } from "../db";
 import { findRecipePhoto, type PexelsEnv } from "../services/pexels";
 import { requireAdmin } from "../adminAuth";
 import { parseStepsPatch } from "../services/recipeSteps";
+import { stripDairyFreeTagIfDairy, stripVegTagsIfMeat } from "../services/recipeDraftGenerator";
 
 export const adminRecipesRouter = new Hono<{ Bindings: DbEnv & { ADMIN_TOKEN: string } & PexelsEnv }>();
 
@@ -82,6 +83,39 @@ adminRecipesRouter.get("/:id", async (c) => {
   }
 });
 
+function ingredientNames(list: unknown): { name: string }[] {
+  return (Array.isArray(list) ? list : []).map((g) => ({ name: String((g as { name?: unknown } | null)?.name ?? "") }));
+}
+
+/** Order-insensitive fingerprint, so re-sending the stored values doesn't count as a change. */
+function sameValues(a: unknown[], b: unknown[]): boolean {
+  return JSON.stringify(a.map(String).sort()) === JSON.stringify(b.map(String).sort());
+}
+
+/**
+ * Food-safety guard for an edit to a live recipe: checks the merged result (stored recipe + patch) and
+ * returns the tags to store when a "dairy-free" / "vegetarian" / "vegan" tag has to be removed, else null.
+ * The admin form re-sends tags and ingredients on every save, so the check only runs when the tags or
+ * the ingredient names actually differ from what is stored. Exported for tests.
+ */
+export function guardedPatchTags(
+  patch: { tags?: unknown; ingredients?: unknown },
+  existing: Record<string, unknown>,
+): string[] | null {
+  const tags = "tags" in patch ? patch.tags : existing.tags;
+  if (!Array.isArray(tags)) return null;
+  const names = ingredientNames("ingredients" in patch ? patch.ingredients : existing.ingredients);
+  const tagsChanged = !sameValues(tags, Array.isArray(existing.tags) ? existing.tags : []);
+  const namesChanged = !sameValues(
+    names.map((n) => n.name),
+    ingredientNames(existing.ingredients).map((n) => n.name),
+  );
+  if (!tagsChanged && !namesChanged) return null;
+  const dairyGuarded = stripDairyFreeTagIfDairy({ tags: tags as string[], ingredients: names }).recipe;
+  const guarded = stripVegTagsIfMeat(dairyGuarded).recipe.tags;
+  return guarded.length === tags.length ? null : guarded;
+}
+
 /** Edit a live recipe's content in place. Always `updateOne` against the existing _id —
  * never insertOne, never touches _id — so meal_plans/recipe_cost recipeId references stay valid. */
 adminRecipesRouter.patch("/:id", async (c) => {
@@ -131,11 +165,15 @@ adminRecipesRouter.patch("/:id", async (c) => {
       const existing = await db.collection("recipes").findOne({ _id: new ObjectId(id) });
       if (!existing) return { notFound: true as const };
 
+      const safeTags = guardedPatchTags(patch, existing);
+      if (safeTags) console.log("[uiu-api] admin-recipes patch removed unsafe diet tag:", id);
+
       await db.collection("recipes").updateOne(
         { _id: new ObjectId(id) },
         {
           $set: {
             ...(patch as unknown as Document),
+            ...(safeTags ? { tags: safeTags } : {}),
             ...(guardFlag?.suspicious ? { needs_review: true } : {}),
             updatedAt: new Date().toISOString(),
           },
