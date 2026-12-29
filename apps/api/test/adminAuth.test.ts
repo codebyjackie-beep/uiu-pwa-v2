@@ -55,13 +55,18 @@ const mounts: Array<[string, string]> = [
   ["routes/adminRecipes.ts", "/api/admin/recipes"],
   ["routes/adminIgDrafts.ts", "/api/admin/ig-drafts"],
   ["routes/adminIgPublish.ts", "/api/admin/ig-publish"],
+  ["routes/adminIgMedia.ts", "/api/admin/ig-media"],
 ];
+// Every admin sub-router mounted in index.ts must be listed above, or its routes are silently never tested.
+for (const m of src("index.ts").matchAll(/^app\.route\("(\/api\/admin\/[^"]+)"/gm)) {
+  check(`mount ${m[1]} is covered`, mounts.some(([, base]) => base === m[1]), "add it to `mounts`");
+}
 for (const [f, base] of mounts) {
   const re = new RegExp(String.raw`^\w+Router\.${verb}\("([^"]+)"`, "gm");
   for (const m of src(f).matchAll(re)) routes.push({ method: m[1].toUpperCase(), path: base + (m[2] === "/" ? "" : m[2]) });
 }
 
-const EXPECTED_ROUTES = 72; // was 62; main had grown to 70 (later admin routes, count not bumped) + 2 recipe-drafts overrides (reopen, force-approve) — 2026-11-08
+const EXPECTED_ROUTES = 82; // bump when you add/remove an admin route; guards against the regexes above silently missing some
 check("route count", routes.length === EXPECTED_ROUTES, `found ${routes.length}, expected ${EXPECTED_ROUTES}`);
 
 // --- fire each route at the real app (wrangler dev) ---
@@ -70,6 +75,14 @@ const TOKEN = process.env.ADMIN_TEST_TOKEN ?? "test-admin-token";
 // A route that is NOT gated runs its handler and hangs on the (absent) DB — treat a timeout as a failure.
 const call = (path: string, init?: RequestInit) =>
   fetch(BASE + path, { ...init, signal: AbortSignal.timeout(5000) }).catch(() => new Response(null, { status: 599 }));
+
+// Without this, a missing server shows up as ~160 misleading "got 599" auth failures.
+const up = await call("/health");
+if (up.status !== 200) {
+  console.error(`No API server at ${BASE} (GET /health got ${up.status}). Start it first:`);
+  console.error("  cd apps/api && npx wrangler dev --port 8787 --var ADMIN_TOKEN:test-admin-token");
+  process.exit(1);
+}
 
 for (const r of routes) {
   const path = r.path.replace(/:(\w+)/g, "000000000000000000000000");
@@ -90,11 +103,14 @@ const version = await call("/api/version");
 check("GET /api/version stays public", version.status === 200, `got ${version.status}`);
 
 // --- a valid token gets past the gate (handler runs; with no DB it may 4xx/5xx, but never 401) ---
-// --- a valid token reaches the handler: every GET admin route must exist (no 404) and pass the gate (no 401).
+// --- a valid token reaches the handler: every GET admin route must exist and pass the gate (no 401).
+// A handler's own 404 ("No such queued post" for the dummy id) is fine; only app.notFound's "No route for ..." is a missing route.
 // GET only, so nothing writes or sends; with no DB the handler may 4xx/5xx/time out — that's fine here.
 for (const r of routes.filter((x) => x.method === "GET")) {
   const res = await call(r.path.replace(/:(\w+)/g, "000000000000000000000000"), { headers: { "X-Admin-Token": TOKEN } });
-  check(`GET ${r.path} (valid token)`, res.status !== 401 && res.status !== 404, `got ${res.status}`);
+  const body = (await res.json().catch(() => null)) as { error?: { message?: string } } | null;
+  const noRoute = res.status === 404 && (body?.error?.message ?? "No route for").startsWith("No route for");
+  check(`GET ${r.path} (valid token)`, res.status !== 401 && !noRoute, `got ${res.status}`);
 }
 
 console.log(`${routes.length} admin routes × 2 unauth cases checked`);
