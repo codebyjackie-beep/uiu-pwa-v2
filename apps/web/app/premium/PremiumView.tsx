@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import type { ApiResponse, MyPlan, PremiumFeature } from "@uiu/shared";
-import { PREMIUM_PERKS as PERKS, PREMIUM_PRICES as PRICES } from "../lib/premiumPlan";
+import { KEY_SUBSCRIPTION_INFO, PREMIUM_PERKS as PERKS, PREMIUM_PRICES as PRICES } from "../lib/premiumPlan";
 import styles from "./premium.module.css";
 
 const FEATURE_LABELS: Record<PremiumFeature, string> = {
@@ -174,8 +174,12 @@ export function PremiumView() {
           </h2>
           <p className={styles.muted}>Change your card, download invoices or cancel. You keep Premium until the end of the period you have paid for.</p>
           <button type="button" className={styles.secondaryButton} onClick={openPortal} disabled={busy !== null}>
-            {busy === "portal" ? "Opening…" : "Manage subscription"}
+            {busy === "portal" ? "Opening…" : "Manage or cancel subscription"}
           </button>
+          <p className={styles.muted}>
+            You can also cancel by emailing <a href="mailto:useitup.uk@gmail.com" className={styles.termsLink}>useitup.uk@gmail.com</a>. Within
+            14 days of subscribing or of a yearly renewal, email us to cancel with a full refund.
+          </p>
         </section>
       ) : (
         <section className={styles.card} aria-labelledby="upgrade">
@@ -187,6 +191,14 @@ export function PremiumView() {
               <li key={perk}>{perk}</li>
             ))}
           </ul>
+          <div className={styles.keyInfo}>
+            <h3 className={styles.keyInfoTitle}>Before you subscribe</h3>
+            <ul>
+              {KEY_SUBSCRIPTION_INFO.map((line) => (
+                <li key={line}>{line}</li>
+              ))}
+            </ul>
+          </div>
           <div className={styles.prices}>
             {(Object.keys(PRICES) as Interval[]).map((interval) => (
               <button
@@ -204,11 +216,11 @@ export function PremiumView() {
             ))}
           </div>
           <p className={styles.muted}>
-            Cancel any time. Payments are handled securely by Stripe. By subscribing you agree to our{" "}
+            Payments are handled securely by Stripe. By subscribing you agree to our{" "}
             <Link href="/terms" className={styles.termsLink}>
               Terms
             </Link>
-            .
+            , where you will also find the full subscription information.
           </p>
         </section>
       )}

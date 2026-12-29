@@ -79,6 +79,7 @@ billingRouter.post("/checkout", requireUser, guestForbidden, async (c) => {
     const url = await createCheckoutSession(c.env, {
       userId,
       priceId,
+      interval,
       // The Clerk session token has no email claim today, so fall back to the synced users.email
       // (Jackie 2026-11-05: Stripe Checkout email box was empty).
       email: c.get("clerkTokenEmail") ?? (typeof user.email === "string" && user.email ? user.email : null),

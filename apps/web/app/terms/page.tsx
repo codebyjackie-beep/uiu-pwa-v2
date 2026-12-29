@@ -8,7 +8,7 @@ export const metadata: Metadata = {
 
 /** cc_prompt_terms_page.md — public terms. Content limited to what Jackie confirmed on 2026-10-31
  * (prices, 7-day trial, end-of-period cancellation, 14-day refund, contact, England and Wales). Reuses the privacy-page styles. */
-const LAST_UPDATED = "4 November 2026";
+const LAST_UPDATED = "29 December 2026";
 
 export default function TermsPage() {
   return (
@@ -54,17 +54,51 @@ export default function TermsPage() {
         (monthly or yearly) until you cancel. The price you see on the Premium page when you subscribe is the price you pay.
       </p>
 
-      <h2>Cancelling</h2>
+      <h2>What Premium includes</h2>
       <p>
-        You can cancel at any time from the Premium page (Manage subscription). Cancelling stops the next renewal. You keep Premium until the
-        end of the period you have already paid for, then your account goes back to the free plan.
+        AI Nutrition Coach, AI meal plan wizard, barcode scanning, fridge photo and receipt scanning, recipe import from links, photos and
+        videos, Fridge-to-recipe and meal photo logging. UseItUp runs in a web browser on a phone or computer and needs an internet
+        connection. Camera features need your permission to use the camera.
       </p>
 
-      <h2>Refunds</h2>
+      <h2>Cancelling</h2>
       <p>
-        You can ask for a refund within 14 days of your first payment, and within 14 days of any yearly renewal payment. Monthly renewals are
-        not refunded; cancel any time to stop the next one. Email <a href="mailto:useitup.uk@gmail.com">useitup.uk@gmail.com</a> from the
-        address on your account and we will refund that payment. This does not affect your legal rights.
+        You can cancel at any time from the Premium page (Manage or cancel subscription), or by emailing{" "}
+        <a href="mailto:useitup.uk@gmail.com">useitup.uk@gmail.com</a> with a clear statement that you want to cancel. There is no notice
+        period and no cancellation fee. Cancelling stops the next renewal. Outside a cooling-off period you keep Premium until the end of the
+        period you have already paid for, then your account goes back to the free plan.
+      </p>
+
+      <h2>14-day cooling-off and refunds</h2>
+      <ul>
+        <li>
+          <strong>When you subscribe:</strong> you can cancel for a full refund until the end of the 14th day after the day you subscribed.
+        </li>
+        <li>
+          <strong>Yearly renewals:</strong> you can cancel for a full refund until the end of the 14th day after the day of the renewal
+          payment.
+        </li>
+        <li>
+          <strong>Monthly renewals:</strong> these are not refunded; cancel any time to stop the next one.
+        </li>
+      </ul>
+      <p>
+        To use the cooling-off right, email <a href="mailto:useitup.uk@gmail.com">useitup.uk@gmail.com</a> from the address on your account.
+        We refund within 14 days, to the payment method you used. Premium ends when the refund is made. This does not affect your legal
+        rights.
+      </p>
+
+      <h2>Reminders</h2>
+      <p>
+        We will email you a reminder at least 7 days before a renewal payment: every six months on the monthly plan, and before each yearly
+        renewal.
+      </p>
+
+      <h2>Your legal rights and complaints</h2>
+      <p>
+        Under the Consumer Rights Act 2015, digital content and services must be as described and provided with reasonable care and skill. If
+        something is wrong, or you want to complain, email <a href="mailto:useitup.uk@gmail.com">useitup.uk@gmail.com</a> and we will reply
+        and try to put it right.
       </p>
 
       <h2>Food, nutrition and price information</h2>
