@@ -32,6 +32,15 @@ jobs:
       - name: Typecheck
         run: npm run typecheck
 
+      # Offline scripts only; adminAuth.test.ts needs a running API, so it is run by hand.
+      - name: API tests
+        run: |
+          for f in apps/api/test/*.test.ts apps/api/src/services/*.test.ts apps/api/src/services/*.test.mts; do
+            [ "$(basename "$f")" = adminAuth.test.ts ] && continue
+            echo "== $f"
+            npx --yes tsx@4 "$f"
+          done
+
       - name: Build (api → web)
         run: npm run build:api && npm run build:web
 
