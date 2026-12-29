@@ -158,7 +158,7 @@ export function ProfileView({ name, email, imageUrl, memberSince }: { name: stri
               <p>This can&apos;t be undone. We will delete your fridge, meal plans, shopping list, saved and private recipes, and health data.</p>
               <p>
                 {isPremium
-                  ? "Your Premium subscription ends straight away, with no refund for the rest of this period. "
+                  ? "Your Premium subscription ends straight away, with no automatic refund. If you subscribed or had a yearly renewal in the last 14 days, email useitup.uk@gmail.com first for a full refund. "
                   : isTrial
                     ? "Your free trial ends straight away. "
                     : ""}

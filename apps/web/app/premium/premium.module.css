@@ -165,3 +165,23 @@
     grid-template-columns: 1fr;
   }
 }
+
+.keyInfo {
+  border: 1px solid var(--uiu-border);
+  border-radius: var(--radius);
+  padding: 12px 14px;
+  margin: 0 0 14px;
+  font-size: 14px;
+}
+
+.keyInfoTitle {
+  font-size: 15px;
+  margin: 0 0 6px;
+}
+
+.keyInfo ul {
+  margin: 0;
+  padding-left: 18px;
+  display: grid;
+  gap: 4px;
+}

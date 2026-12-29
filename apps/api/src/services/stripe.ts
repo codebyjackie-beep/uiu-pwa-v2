@@ -92,7 +92,14 @@ export function priceIdFor(env: StripeEnv, interval: BillingInterval): string | 
 // Checkout + Portal
 // ---------------------------------------------------------------------------
 
+/** Shown beside Stripe's Subscribe button: the buyer acknowledges the obligation to pay (DMCCA 2024 s.257(2)). */
+export const PAYMENT_ACKNOWLEDGEMENT: Record<BillingInterval, string> = {
+  month: "By pressing Subscribe you agree that you must pay £2.99 now and every month until you cancel.",
+  year: "By pressing Subscribe you agree that you must pay £24.99 now and every year until you cancel.",
+};
+
 export interface CheckoutInput {
+  interval: BillingInterval;
   userId: string;
   priceId: string;
   email?: string | null;
@@ -104,6 +111,7 @@ export interface CheckoutInput {
 export async function createCheckoutSession(env: StripeEnv, input: CheckoutInput): Promise<string> {
   const session = await stripeRequest<{ url?: string | null }>(env, "POST", "/checkout/sessions", {
     mode: "subscription",
+    custom_text: { submit: { message: PAYMENT_ACKNOWLEDGEMENT[input.interval] } },
     line_items: [{ price: input.priceId, quantity: 1 }],
     client_reference_id: input.userId,
     metadata: { clerkUserId: input.userId },
