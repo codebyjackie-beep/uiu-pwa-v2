@@ -30,7 +30,7 @@ import {
   type StripeSubscription,
 } from "../services/stripe";
 import type { EmailEnv } from "../services/email";
-import { sendSubscriptionNotice } from "../services/subscriptionEmails";
+import { eventWork, noticeKind, sendSubscriptionNotice } from "../services/subscriptionEmails";
 
 type BillingEnv = DbEnv & StripeEnv & EmailEnv & { CLERK_SECRET_KEY?: string };
 
@@ -178,6 +178,20 @@ async function endAccessForRefund(env: BillingEnv, customerId: string): Promise<
   if (subId) await cancelSubscriptionNow(env, subId);
 }
 
+/** Sends the email owed for this event. A failure keeps the event row (noticePending) and returns 500 so Stripe retries. */
+async function deliverNotice(env: BillingEnv, ev: NonNullable<ReturnType<typeof parseEvent>>): Promise<Response> {
+  try {
+    await sendSubscriptionNotice(env, ev);
+  } catch (err) {
+    console.error("[uiu-api] subscription email failed:", ev.type, ev.id, err instanceof Error ? err.message : String(err));
+    return Response.json({ ok: false, error: { code: "email_failed" } }, { status: 500 });
+  }
+  await withDb(env, (db) => db.collection(STRIPE_EVENTS).updateOne({ _id: ev.id as never }, { $unset: { noticePending: "" } })).catch(() =>
+    console.error("[uiu-api] could not clear noticePending:", ev.id),
+  );
+  return Response.json({ ok: true });
+}
+
 billingRouter.post("/webhook", async (c) => {
   const secret = c.env.STRIPE_WEBHOOK_SECRET;
   if (!secret) return c.json({ ok: false }, 503);
@@ -191,16 +205,19 @@ billingRouter.post("/webhook", async (c) => {
 
   try {
     // Idempotency: Stripe retries. Event ids are unique, so a duplicate insert is a no-op.
-    const fresh = await withDb(c.env, async (db) => {
+    const work = await withDb(c.env, async (db) => {
+      const events = db.collection(STRIPE_EVENTS);
       try {
-        await db.collection(STRIPE_EVENTS).insertOne({ _id: ev.id as never, type: ev.type, at: new Date().toISOString() } as never);
-        return true;
+        await events.insertOne({ _id: ev.id as never, type: ev.type, at: new Date().toISOString() } as never);
+        return eventWork(null);
       } catch (err) {
-        if ((err as { code?: number }).code === 11000) return false;
-        throw err;
+        if ((err as { code?: number }).code !== 11000) throw err;
+        const stored = (await events.findOne({ _id: ev.id as never })) as { noticePending?: unknown } | null;
+        return eventWork(stored ?? {});
       }
     });
-    if (!fresh) return c.json({ ok: true, data: { duplicate: true } });
+    if (work === "duplicate") return c.json({ ok: true, data: { duplicate: true } });
+    if (work === "notice_only") return deliverNotice(c.env, ev);
 
     switch (ev.type) {
       case "checkout.session.completed": {
@@ -232,9 +249,11 @@ billingRouter.post("/webhook", async (c) => {
       default:
         break;
     }
-    // Last, after the access writes: a failed send returns 500 so Stripe retries, and every write above is safe to repeat.
-    await sendSubscriptionNotice(c.env, ev);
-    return c.json({ ok: true });
+    if (!noticeKind(ev)) return c.json({ ok: true });
+    // The access writes are done. From here only the email is retried: replaying those writes days later could undo a
+    // newer subscription.
+    await withDb(c.env, (db) => db.collection(STRIPE_EVENTS).updateOne({ _id: ev.id as never }, { $set: { noticePending: true } }));
+    return deliverNotice(c.env, ev);
   } catch (err) {
     // 500 → Stripe retries the event later. Drop the idempotency record first, otherwise the retry is
     // treated as a duplicate and the work is never done. Every handler above is safe to run twice.

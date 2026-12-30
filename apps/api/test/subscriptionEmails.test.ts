@@ -5,7 +5,7 @@
  */
 import assert from "node:assert/strict";
 import { sendEmail } from "../src/services/email";
-import { confirmationEmail, coolingOffDeadline, endEmail, noticeKind } from "../src/services/subscriptionEmails";
+import { confirmationEmail, coolingOffDeadline, endEmail, eventWork, noticeKind } from "../src/services/subscriptionEmails";
 import type { StripeSubscription } from "../src/services/stripe";
 
 const at = (iso: string) => Date.parse(iso) / 1000;
@@ -54,11 +54,15 @@ async function main() {
 
   const early = endEmail("cancel_scheduled", { ...cancelling, canceled_at: at("2027-01-06T09:00:00Z") });
   assert.ok(early.text.startsWith("We have received your cancellation. Your UseItUp Premium subscription will end on 5 February 2027."));
-  assert.ok(early.text.includes("full refund") && early.text.includes("19 January 2027"));
+  assert.ok(early.text.includes("full refund") && early.text.includes("reply to this email"));
   const late = endEmail("cancel_scheduled", { ...cancelling, canceled_at: at("2027-01-25T09:00:00Z") });
   assert.ok(!late.text.includes("full refund"));
   const failed = endEmail("ended", { ...base, ended_at: at("2027-01-06T09:00:00Z"), cancellation_details: { reason: "payment_failed" } });
-  assert.ok(failed.text.includes("payment did not go through") && !failed.text.includes("cancel"), failed.text);
+  assert.ok(failed.text.includes("problem with a payment") && !failed.text.includes("cancel"), failed.text);
+
+  assert.equal(eventWork(null), "process");
+  assert.equal(eventWork({ noticePending: true }), "notice_only");
+  assert.equal(eventWork({}), "duplicate");
 
   const message = { to: "person@example.test", subject: "s", text: "t", idempotencyKey: "evt_test" };
   await assert.rejects(sendEmail({}, message), /RESEND_API_KEY/);

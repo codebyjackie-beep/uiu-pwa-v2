@@ -85,7 +85,7 @@ export default function PrivacyPage() {
         </li>
         <li>
           <strong>Resend</strong> — sends subscription emails (confirmation and cancellation). It receives your email address and the
-          content of the email. Resend may process data outside the UK and EU under its own safeguards; see{" "}
+          content of the email. Resend processes this data in the United States, using the UK and EU standard transfer clauses and the Data Privacy Framework; see{" "}
           <a href="https://resend.com/legal/privacy-policy" target="_blank" rel="noopener noreferrer">resend.com/legal/privacy-policy</a>.
         </li>
         <li>

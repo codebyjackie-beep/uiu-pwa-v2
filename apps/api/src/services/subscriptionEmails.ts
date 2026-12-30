@@ -29,6 +29,12 @@ export interface StripeEvent {
 
 export type NoticeKind = "confirmation" | "cancel_scheduled" | "ended";
 
+/** What a webhook delivery still has to do, given the stored row for this event id (null = first delivery). */
+export function eventWork(stored: { noticePending?: unknown } | null): "process" | "notice_only" | "duplicate" {
+  if (!stored) return "process";
+  return stored.noticePending === true ? "notice_only" : "duplicate";
+}
+
 // ---------------------------------------------------------------------------
 // Which event needs which email
 // ---------------------------------------------------------------------------
@@ -129,6 +135,7 @@ export function confirmationEmail(sub: StripeSubscription): { subject: string; t
     "On the yearly plan you can also cancel for a full refund until the end of the 14th day after the day of each renewal payment. Monthly renewals are not refunded.",
     `To cancel with a refund, email ${CONTACT_EMAIL} from the address on your account with a clear statement that you want to cancel.`,
     "We refund within 14 days, to the payment method you used. Premium ends when the refund is made.",
+    "Using Premium during this time does not end this right or reduce your refund.",
     "",
     "CANCELLING AT OTHER TIMES",
     "Use the Premium page (Manage or cancel subscription) at https://useitup.uk/premium, or email us. No notice period and no fee. You keep Premium until the end of the period you have paid for.",
@@ -152,15 +159,14 @@ export function endEmail(kind: "cancel_scheduled" | "ended", sub: StripeSubscrip
     kind === "cancel_scheduled"
       ? `We have received your cancellation. Your UseItUp Premium subscription will end on ${endDay}.`
       : paymentFailed
-        ? `Your UseItUp Premium subscription ended on ${endDay} because a payment did not go through.`
+        ? `Your UseItUp Premium subscription ended on ${endDay} because of a problem with a payment.`
         : `Your UseItUp Premium subscription has been cancelled. It ended on ${endDay}.`;
   const lines = [first, "", "You will not be charged again for this subscription."];
   if (kind === "cancel_scheduled") lines.push("You keep Premium until that date.");
-  const deadline = paymentFailed ? null : coolingOffDeadline(sub, requested);
-  if (deadline) {
+  if (!paymentFailed && coolingOffDeadline(sub, requested)) {
     lines.push(
       "",
-      `You cancelled within a 14-day cooling-off period, so you can have a full refund. If you have not already been refunded, email ${CONTACT_EMAIL} by the end of ${longDay(deadline)}.`,
+      "You cancelled within the 14-day cooling-off period, so you can have a full refund. If you have not had it yet, reply to this email.",
     );
   }
   lines.push("", "Your account stays open on the free plan unless you deleted it.", "", ...trader());
