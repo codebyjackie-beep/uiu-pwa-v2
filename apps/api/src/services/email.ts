@@ -20,7 +20,7 @@ export interface EmailMessage {
   to: string;
   subject: string;
   text: string;
-  /** Resend ignores a repeat of the same key for 24 hours. */
+  /** Resend ignores a repeat of the same key for 24 hours only: callers that can retry later need their own record. */
   idempotencyKey: string;
 }
 

@@ -8,6 +8,7 @@ import { sendEmail } from "../src/services/email";
 import { confirmationEmail, coolingOffDeadline, endEmail, eventWork, noticeKind } from "../src/services/subscriptionEmails";
 import type { StripeSubscription } from "../src/services/stripe";
 
+const NAME = "Test Trader";
 const at = (iso: string) => Date.parse(iso) / 1000;
 const base: StripeSubscription = {
   id: "sub_test",
@@ -34,7 +35,7 @@ async function main() {
   assert.equal(noticeKind(event(updated, { ...base, cancel_at: periodEnd }, { cancel_at: null })), "cancel_scheduled");
   assert.equal(noticeKind(event(updated, base, { cancel_at_period_end: true, cancel_at: periodEnd })), null, "resume");
   assert.equal(noticeKind(event(updated, cancelling, { default_payment_method: "pm_old" })), null, "unrelated update");
-  assert.equal(noticeKind(event(deleted, { ...cancelling, status: "canceled", ended_at: periodEnd })), null, "natural end");
+  assert.equal(noticeKind(event(deleted, { ...cancelling, status: "canceled", ended_at: periodEnd })), "ended", "natural end: the send step checks whether it was notified");
   assert.equal(noticeKind(event(deleted, { ...base, status: "canceled", ended_at: at("2027-01-06T09:00:00Z") })), "ended");
   assert.equal(noticeKind(event(deleted, { ...cancelling, status: "canceled", ended_at: at("2027-01-07T09:00:00Z") })), "ended", "early end");
   assert.equal(noticeKind(event(deleted, { ...base, status: "incomplete_expired" })), null);
@@ -47,17 +48,26 @@ async function main() {
   };
   assert.equal(coolingOffDeadline(renewedYearly, at("2028-01-10T10:00:00Z")), "2028-01-19");
 
-  const confirmation = confirmationEmail(base).text;
-  for (const part of ["£2.99 every month", "until the end of 19 January 2027", "Next payment: 5 February 2027", "Edinburgh", "useitup.uk@gmail.com"]) {
+  const confirmation = confirmationEmail(base, NAME).text;
+  for (const part of ["£2.99 every month", "until the end of 19 January 2027", "Next payment: 5 February 2027", `Trader: ${NAME}, trading as UseItUp`, "Edinburgh", "useitup.uk@gmail.com"]) {
     assert.ok(confirmation.includes(part), part);
   }
 
-  const early = endEmail("cancel_scheduled", { ...cancelling, canceled_at: at("2027-01-06T09:00:00Z") });
+  const confirmationCancelling = confirmationEmail(cancelling, NAME).text;
+  assert.ok(!confirmationCancelling.includes("Next payment") && confirmationCancelling.includes("It ends on 5 February 2027."));
+  const noPeriod = confirmationEmail({ ...base, items: undefined, cancel_at_period_end: true }, NAME).text;
+  assert.ok(!noPeriod.includes("Next payment") && noPeriod.includes("will not renew"));
+  const confirmationEnded = confirmationEmail({ ...base, status: "canceled", ended_at: at("2027-01-06T09:00:00Z") }, NAME).text;
+  assert.ok(!confirmationEnded.includes("Next payment") && confirmationEnded.includes("Ended: 6 January 2027."));
+  assert.throws(() => confirmationEmail(base, ""), /TRADER_LEGAL_NAME/);
+  assert.throws(() => endEmail("ended", base, " "), /TRADER_LEGAL_NAME/);
+
+  const early = endEmail("cancel_scheduled", { ...cancelling, canceled_at: at("2027-01-06T09:00:00Z") }, NAME);
   assert.ok(early.text.startsWith("We have received your cancellation. Your UseItUp Premium subscription will end on 5 February 2027."));
   assert.ok(early.text.includes("full refund") && early.text.includes("reply to this email"));
-  const late = endEmail("cancel_scheduled", { ...cancelling, canceled_at: at("2027-01-25T09:00:00Z") });
+  const late = endEmail("cancel_scheduled", { ...cancelling, canceled_at: at("2027-01-25T09:00:00Z") }, NAME);
   assert.ok(!late.text.includes("full refund"));
-  const failed = endEmail("ended", { ...base, ended_at: at("2027-01-06T09:00:00Z"), cancellation_details: { reason: "payment_failed" } });
+  const failed = endEmail("ended", { ...base, ended_at: at("2027-01-06T09:00:00Z"), cancellation_details: { reason: "payment_failed" } }, NAME);
   assert.ok(failed.text.includes("problem with a payment") && !failed.text.includes("cancel"), failed.text);
 
   assert.equal(eventWork(null), "process");

@@ -10,8 +10,8 @@ import { withDb, type DbEnv } from "../db";
 import { sendEmail, type EmailEnv } from "./email";
 import { periodEndIso, stripeRequest, type StripeEnv, type StripeSubscription } from "./stripe";
 
-/** Sch 23 para 15: the trader's own name, if it differs from "UseItUp". TODO: must be filled in before this goes live. */
-export const TRADER_LEGAL_NAME = "";
+/** Sch 23 para 15: the trader's own name. While it is empty no email can be written: trader() throws. TODO: fill in before this goes live. */
+export const TRADER_LEGAL_NAME: string = "";
 
 const CONTACT_EMAIL = "useitup.uk@gmail.com";
 const POSTAL_ADDRESS = "UseItUp, 3F1 Third floor, 3 Hill Street, Edinburgh EH2 3JP, United Kingdom";
@@ -45,6 +45,7 @@ function scheduledEnd(sub: StripeSubscription): number | null {
   return sub.cancel_at_period_end && periodEnd ? Date.parse(periodEnd) / 1000 : null;
 }
 
+/** Pure: says which email an event may owe. sendSubscriptionNotice() decides whether it is still owed. */
 export function noticeKind(ev: StripeEvent): NoticeKind | null {
   if (ev.type === "checkout.session.completed") {
     const s = ev.data.object as { mode?: string; subscription?: unknown };
@@ -59,11 +60,7 @@ export function noticeKind(ev: StripeEvent): NoticeKind | null {
     return (turnedOn || dated) && sub.status !== "canceled" ? "cancel_scheduled" : null;
   }
   if (ev.type === "customer.subscription.deleted") {
-    if (sub.status === "incomplete_expired") return null; // never paid, no contract
-    const planned = scheduledEnd(sub);
-    // Ending on the date already notified needs no second email; ending earlier (e.g. refund) does.
-    if (planned && (sub.ended_at ?? planned) >= planned - 60) return null;
-    return "ended";
+    return sub.status === "incomplete_expired" ? null : "ended"; // incomplete_expired: never paid, no contract
   }
   return null;
 }
@@ -99,24 +96,39 @@ export function coolingOffDeadline(sub: StripeSubscription, at: number): string 
 // Email text
 // ---------------------------------------------------------------------------
 
-const trader = (): string[] => [
-  ...(TRADER_LEGAL_NAME ? [`Trader: ${TRADER_LEGAL_NAME}, trading as UseItUp`] : ["Trader: UseItUp"]),
-  `Address: ${POSTAL_ADDRESS} (post only, not open to visitors)`,
-  `Email: ${CONTACT_EMAIL}`,
-  "Website: https://useitup.uk",
-];
+function trader(legalName: string): string[] {
+  if (!legalName.trim()) throw new Error("TRADER_LEGAL_NAME is not set");
+  return [
+    `Trader: ${legalName}, trading as UseItUp`,
+    `Address: ${POSTAL_ADDRESS} (post only, not open to visitors)`,
+    `Email: ${CONTACT_EMAIL}`,
+    "Website: https://useitup.uk",
+  ];
+}
 
-export function confirmationEmail(sub: StripeSubscription): { subject: string; text: string } {
+/** The next payment, or the end date when the subscription is cancelled or set to cancel. */
+function paymentLine(sub: StripeSubscription): string[] {
+  if (sub.status === "canceled") {
+    return [`Ended: ${sub.ended_at ? longDay(ukDay(sub.ended_at)) : "this subscription has been cancelled"}. There are no further payments.`];
+  }
+  if (sub.cancel_at_period_end || sub.cancel_at) {
+    const end = scheduledEnd(sub);
+    return [`Cancelled: this subscription will not renew.${end ? ` It ends on ${longDay(ukDay(end))}.` : ""}`];
+  }
+  const periodEnd = periodEndIso(sub);
+  return periodEnd ? [`Next payment: ${longDay(ukDay(Date.parse(periodEnd) / 1000))}`] : [];
+}
+
+export function confirmationEmail(sub: StripeSubscription, legalName: string): { subject: string; text: string } {
   const interval = intervalOf(sub);
   const start = ukDay(sub.start_date ?? Date.now() / 1000);
-  const periodEnd = periodEndIso(sub);
   const lines = [
     "Thank you for subscribing to UseItUp Premium. Please keep this email.",
     "",
     "YOUR SUBSCRIPTION",
     `Plan: ${interval === "year" ? "Yearly, £24.99 every year" : "Monthly, £2.99 every month"}`,
     `Started: ${longDay(start)}`,
-    ...(periodEnd ? [`Next payment: ${longDay(ukDay(Date.parse(periodEnd) / 1000))}`] : []),
+    ...paymentLine(sub),
     "",
     "KEY INFORMATION",
     ...KEY_SUBSCRIPTION_INFO.map((line) => `- ${line}`),
@@ -145,12 +157,12 @@ export function confirmationEmail(sub: StripeSubscription): { subject: string; t
     `For help or to complain, email ${CONTACT_EMAIL} and we will reply and try to put it right.`,
     "Full terms: https://useitup.uk/terms",
     "",
-    ...trader(),
+    ...trader(legalName),
   ];
   return { subject: "Your UseItUp Premium subscription", text: lines.join("\n") };
 }
 
-export function endEmail(kind: "cancel_scheduled" | "ended", sub: StripeSubscription, now = Date.now() / 1000): { subject: string; text: string } {
+export function endEmail(kind: "cancel_scheduled" | "ended", sub: StripeSubscription, legalName: string, now = Date.now() / 1000): { subject: string; text: string } {
   const requested = sub.canceled_at ?? now;
   const endsAt = kind === "ended" ? (sub.ended_at ?? now) : (scheduledEnd(sub) ?? now);
   const endDay = longDay(ukDay(endsAt));
@@ -169,7 +181,7 @@ export function endEmail(kind: "cancel_scheduled" | "ended", sub: StripeSubscrip
       "You cancelled within the 14-day cooling-off period, so you can have a full refund. If you have not had it yet, reply to this email.",
     );
   }
-  lines.push("", "Your account stays open on the free plan unless you deleted it.", "", ...trader());
+  lines.push("", "Your account stays open on the free plan unless you deleted it.", "", ...trader(legalName));
   const subject = kind === "cancel_scheduled" ? `Cancellation received: UseItUp Premium ends on ${endDay}` : `Your UseItUp Premium subscription ended on ${endDay}`;
   return { subject, text: lines.join("\n") };
 }
@@ -186,30 +198,56 @@ async function customerEmail(env: NoticeEnv, customerId: string): Promise<string
   return typeof user?.email === "string" && user.email ? user.email : null;
 }
 
-export async function sendSubscriptionNotice(env: NoticeEnv, ev: StripeEvent): Promise<void> {
+interface NoticeRecord {
+  _id: string;
+  kind: NoticeKind;
+  subscriptionId: string;
+  /** cancel_scheduled: which cancellation it was, and the end date the customer was told. */
+  canceledAt: number | null;
+  endsAt: number | null;
+}
+
+/**
+ * Is this email no longer owed? `sub` is the subscription as Stripe has it now, `sent` every notice recorded for it.
+ * A cancellation counts as notified only by a notice for that same cancellation: after cancel, resume, cancel again,
+ * the first notice does not cover the second. canceled_at is the time of the cancel request and survives the period end.
+ */
+function notOwed(kind: NoticeKind, sub: StripeSubscription, sent: NoticeRecord[]): boolean {
+  if (kind === "confirmation") return sent.some((n) => n.kind === "confirmation");
+  const planned = scheduledEnd(sub);
+  const toldOfThisCancellation = sent.some((n) => n.kind === "cancel_scheduled" && n.endsAt === planned && n.canceledAt === (sub.canceled_at ?? null));
+  if (kind === "cancel_scheduled") {
+    // Already ended: the deleted event sends the notice. Not set to cancel any more: the customer resumed.
+    if (sub.status === "canceled" || !(sub.cancel_at_period_end || sub.cancel_at)) return true;
+    return toldOfThisCancellation;
+  }
+  if (sent.some((n) => n.kind === "ended")) return true;
+  // Ending on the date already notified needs no second email; ending earlier (e.g. refund) does.
+  return planned !== null && (sub.ended_at ?? planned) >= planned - 60 && toldOfThisCancellation;
+}
+
+/** Throws if the email is owed and could not be sent, so that the webhook can ask Stripe to retry. */
+export async function sendSubscriptionNotice(env: NoticeEnv, ev: StripeEvent, legalName = TRADER_LEGAL_NAME): Promise<void> {
   const kind = noticeKind(ev);
   if (!kind) return;
 
-  let sub: StripeSubscription;
-  let to: string | null;
-  if (kind === "confirmation") {
-    const session = ev.data.object as { subscription: string; customer?: string; customer_details?: { email?: string | null } | null };
-    sub = await stripeRequest<StripeSubscription>(env, "GET", `/subscriptions/${encodeURIComponent(session.subscription)}`);
-    to = session.customer_details?.email || (await customerEmail(env, sub.customer));
-  } else {
-    sub = ev.data.object as unknown as StripeSubscription;
-    to = await customerEmail(env, sub.customer);
-  }
+  const session = ev.data.object as { subscription: string; customer_details?: { email?: string | null } | null };
+  const subscriptionId = kind === "confirmation" ? session.subscription : (ev.data.object as unknown as StripeSubscription).id;
+  // Resend only remembers a key for 24 hours and Stripe retries for days, so our own record is checked first.
+  const sent = await withDb(env, (db) => db.collection<NoticeRecord>(NOTICES).find({ subscriptionId }).toArray());
+  if (sent.some((n) => n._id === ev.id)) return;
+  // A retry can be days late: use the subscription as it is now, not the event's snapshot.
+  const sub = await stripeRequest<StripeSubscription>(env, "GET", `/subscriptions/${encodeURIComponent(subscriptionId)}`);
+  if (notOwed(kind, sub, sent)) return;
+
+  const content = kind === "confirmation" ? confirmationEmail(sub, legalName) : endEmail(kind, sub, legalName);
+  const to = (kind === "confirmation" && session.customer_details?.email) || (await customerEmail(env, sub.customer));
   if (!to) throw new Error(`no email address for subscription ${sub.id}`);
 
-  const content = kind === "confirmation" ? confirmationEmail(sub) : endEmail(kind, sub);
   const messageId = await sendEmail(env, { to, ...content, idempotencyKey: ev.id });
+  const record = { kind, subscriptionId, canceledAt: sub.canceled_at ?? null, endsAt: scheduledEnd(sub), messageId, sentAt: new Date().toISOString() };
   // The email has gone: a failed record must not make Stripe retry and send it twice.
-  await withDb(env, (db) =>
-    db.collection(NOTICES).updateOne(
-      { _id: ev.id as never },
-      { $set: { kind, subscriptionId: sub.id, messageId, sentAt: new Date().toISOString() } },
-      { upsert: true },
-    ),
-  ).catch((err) => console.error("[uiu-api] notice record failed:", ev.id, err instanceof Error ? err.name : "error"));
+  await withDb(env, (db) => db.collection<NoticeRecord>(NOTICES).updateOne({ _id: ev.id }, { $set: record }, { upsert: true })).catch((err) =>
+    console.error("[uiu-api] notice record failed:", ev.id, err instanceof Error ? err.name : "error"),
+  );
 }
