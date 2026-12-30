@@ -57,7 +57,7 @@ export function flattenParams(input: Record<string, unknown>, prefix = ""): [str
   return out;
 }
 
-async function stripeRequest<T>(env: StripeEnv, method: "GET" | "POST" | "DELETE", path: string, params?: Record<string, unknown>): Promise<T> {
+export async function stripeRequest<T>(env: StripeEnv, method: "GET" | "POST" | "DELETE", path: string, params?: Record<string, unknown>): Promise<T> {
   const key = env.STRIPE_SECRET_KEY;
   if (!key) throw new StripeError("Stripe is not configured", 503);
   const init: RequestInit = {
@@ -194,10 +194,15 @@ export interface StripeSubscription {
   /** true / a cancel_at date = the user cancelled and the subscription ends at the period end. */
   cancel_at_period_end?: boolean;
   cancel_at?: number | null;
+  start_date?: number;
+  canceled_at?: number | null;
+  ended_at?: number | null;
+  cancellation_details?: { reason?: string | null } | null;
+  current_period_start?: number;
   /** Pre-2025 API versions. */
   current_period_end?: number;
   /** Newer API versions moved the period onto each item. */
-  items?: { data?: { current_period_end?: number }[] };
+  items?: { data?: { current_period_end?: number; current_period_start?: number; price?: { recurring?: { interval?: string } } }[] };
 }
 
 /** Subscription statuses that grant Premium access until the period end. */
@@ -213,11 +218,11 @@ export function isAccessGranting(sub: StripeSubscription): boolean {
 }
 
 /** Sanity-check a webhook body before trusting it (it is already signature-verified). */
-export function parseEvent(rawBody: string): { id: string; type: string; data: { object: Record<string, unknown> } } | null {
+export function parseEvent(rawBody: string): { id: string; type: string; data: { object: Record<string, unknown>; previous_attributes?: Record<string, unknown> } } | null {
   try {
-    const ev = JSON.parse(rawBody) as { id?: unknown; type?: unknown; data?: { object?: unknown } };
+    const ev = JSON.parse(rawBody) as { id?: unknown; type?: unknown; data?: { object?: unknown; previous_attributes?: Record<string, unknown> } };
     if (typeof ev.id !== "string" || typeof ev.type !== "string" || !ev.data || typeof ev.data.object !== "object" || ev.data.object === null) return null;
-    return { id: ev.id, type: ev.type, data: { object: ev.data.object as Record<string, unknown> } };
+    return { id: ev.id, type: ev.type, data: { object: ev.data.object as Record<string, unknown>, previous_attributes: ev.data.previous_attributes } };
   } catch {
     return null;
   }

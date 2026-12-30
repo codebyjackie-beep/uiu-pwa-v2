@@ -29,8 +29,10 @@ import {
   type StripeEnv,
   type StripeSubscription,
 } from "../services/stripe";
+import type { EmailEnv } from "../services/email";
+import { eventWork, noticeKind, sendSubscriptionNotice } from "../services/subscriptionEmails";
 
-type BillingEnv = DbEnv & StripeEnv & { CLERK_SECRET_KEY?: string };
+type BillingEnv = DbEnv & StripeEnv & EmailEnv & { CLERK_SECRET_KEY?: string };
 
 export const billingRouter = new Hono<{ Bindings: BillingEnv }>();
 
@@ -176,6 +178,20 @@ async function endAccessForRefund(env: BillingEnv, customerId: string): Promise<
   if (subId) await cancelSubscriptionNow(env, subId);
 }
 
+/** Sends the email owed for this event. A failure keeps the event row (noticePending) and returns 500 so Stripe retries. */
+async function deliverNotice(env: BillingEnv, ev: NonNullable<ReturnType<typeof parseEvent>>): Promise<Response> {
+  try {
+    await sendSubscriptionNotice(env, ev);
+  } catch (err) {
+    console.error("[uiu-api] subscription email failed:", ev.type, ev.id, err instanceof Error ? err.message : String(err));
+    return Response.json({ ok: false, error: { code: "email_failed" } }, { status: 500 });
+  }
+  await withDb(env, (db) => db.collection(STRIPE_EVENTS).updateOne({ _id: ev.id as never }, { $unset: { noticePending: "" } })).catch(() =>
+    console.error("[uiu-api] could not clear noticePending:", ev.id),
+  );
+  return Response.json({ ok: true });
+}
+
 billingRouter.post("/webhook", async (c) => {
   const secret = c.env.STRIPE_WEBHOOK_SECRET;
   if (!secret) return c.json({ ok: false }, 503);
@@ -187,20 +203,28 @@ billingRouter.post("/webhook", async (c) => {
   const ev = parseEvent(rawBody);
   if (!ev) return c.json({ ok: false, error: { code: "bad_event" } }, 400);
 
+  // Marks the row as ours, so that a failure below never deletes a row written by another delivery.
+  const delivery = crypto.randomUUID();
+  // Set from the start: once the access writes are done nothing more has to be saved for the email to be retried.
+  const owed = noticeKind(ev) ? { noticePending: true } : {};
+  let work: ReturnType<typeof eventWork>;
   try {
     // Idempotency: Stripe retries. Event ids are unique, so a duplicate insert is a no-op.
-    const fresh = await withDb(c.env, async (db) => {
+    work = await withDb(c.env, async (db) => {
+      const events = db.collection(STRIPE_EVENTS);
       try {
-        await db.collection(STRIPE_EVENTS).insertOne({ _id: ev.id as never, type: ev.type, at: new Date().toISOString() } as never);
-        return true;
+        await events.insertOne({ _id: ev.id as never, type: ev.type, at: new Date().toISOString(), delivery, ...owed } as never);
+        return eventWork(null);
       } catch (err) {
-        if ((err as { code?: number }).code === 11000) return false;
-        throw err;
+        if ((err as { code?: number }).code !== 11000) throw err;
+        const stored = (await events.findOne({ _id: ev.id as never })) as { noticePending?: unknown } | null;
+        return eventWork(stored ?? {});
       }
     });
-    if (!fresh) return c.json({ ok: true, data: { duplicate: true } });
+    if (work === "duplicate") return c.json({ ok: true, data: { duplicate: true } });
 
-    switch (ev.type) {
+    // notice_only: an earlier delivery did the access writes. Replaying them days later could undo a newer subscription.
+    if (work === "process") switch (ev.type) {
       case "checkout.session.completed": {
         const s = ev.data.object as { mode?: string; client_reference_id?: string; customer?: string };
         if (s.mode === "subscription" && s.client_reference_id && typeof s.customer === "string") {
@@ -230,13 +254,13 @@ billingRouter.post("/webhook", async (c) => {
       default:
         break;
     }
-    return c.json({ ok: true });
   } catch (err) {
-    // 500 → Stripe retries the event later. Drop the idempotency record first, otherwise the retry is
-    // treated as a duplicate and the work is never done. Every handler above is safe to run twice.
-    await withDb(c.env, (db) => db.collection(STRIPE_EVENTS).deleteOne({ _id: ev.id as never })).catch(() => undefined);
+    // 500 → Stripe retries the event later. The access writes did not complete, so drop the row this delivery inserted
+    // (no other), otherwise the retry skips them. The email is sent outside this try: its failure keeps the row.
+    await withDb(c.env, (db) => db.collection(STRIPE_EVENTS).deleteOne({ _id: ev.id as never, delivery })).catch(() => undefined);
     console.error("[uiu-api] stripe webhook error:", ev.type, err instanceof Error ? err.message : String(err));
     return c.json({ ok: false, error: { code: "server_error" } }, 500);
   }
+  return noticeKind(ev) ? deliverNotice(c.env, ev) : c.json({ ok: true });
 });
 

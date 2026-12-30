@@ -66,6 +66,8 @@ fallthrough = true
 #                       Raw value: Key\Amazon Associates Account.txt.
 #   STRIPE_SECRET_KEY     Milestone 3 Phase B. sk_test_… until launch, then sk_live_…. Raw value from Stripe
 #                       Dashboard → Developers → API keys (never pasted into chat or committed).
+#   RESEND_API_KEY        resend.com API key for subscription emails (services/email.ts). Without it the billing webhook
+#                       fails on purpose for new and cancelled subscriptions, so Stripe retries instead of losing the notice.
 #   STRIPE_WEBHOOK_SECRET  whsec_… from the Stripe webhook endpoint pointing at /api/billing/webhook.
 #   ATLAS_CLOUD_API_KEY  cc_prompt_atlas_cloud_bg.md (2026-09-02) — Atlas Cloud unified
 #                       inference API key, used for AI-generated IG post background images
