@@ -9,7 +9,7 @@ export const metadata: Metadata = {
 
 /** cc_prompt_meal_grid_profile.md Part PP — public privacy policy (Google Auth Platform branding needs the link).
  * Processors listed are the ones the code actually calls with user data (checked 2026-10-20). */
-const LAST_UPDATED = "10 November 2026";
+const LAST_UPDATED = "30 December 2026";
 
 export default function PrivacyPage() {
   return (
@@ -82,6 +82,11 @@ export default function PrivacyPage() {
           <strong>Stripe</strong> — takes Premium payments and manages subscriptions. It receives your email address and the plan you choose,
           and handles your card details itself. Stripe may process data outside the UK and EU under its own safeguards; see{" "}
           <a href="https://stripe.com/privacy" target="_blank" rel="noopener noreferrer">stripe.com/privacy</a>.
+        </li>
+        <li>
+          <strong>Resend</strong> — sends subscription emails (confirmation and cancellation). It receives your email address and the
+          content of the email. Resend may process data outside the UK and EU under its own safeguards; see{" "}
+          <a href="https://resend.com/legal/privacy-policy" target="_blank" rel="noopener noreferrer">resend.com/legal/privacy-policy</a>.
         </li>
         <li>
           <strong>OpenRouter</strong> — routes AI requests to the model providers (including Google Gemini for photos). Used for photo

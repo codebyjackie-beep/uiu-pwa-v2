@@ -29,8 +29,10 @@ import {
   type StripeEnv,
   type StripeSubscription,
 } from "../services/stripe";
+import type { EmailEnv } from "../services/email";
+import { sendSubscriptionNotice } from "../services/subscriptionEmails";
 
-type BillingEnv = DbEnv & StripeEnv & { CLERK_SECRET_KEY?: string };
+type BillingEnv = DbEnv & StripeEnv & EmailEnv & { CLERK_SECRET_KEY?: string };
 
 export const billingRouter = new Hono<{ Bindings: BillingEnv }>();
 
@@ -230,6 +232,8 @@ billingRouter.post("/webhook", async (c) => {
       default:
         break;
     }
+    // Last, after the access writes: a failed send returns 500 so Stripe retries, and every write above is safe to repeat.
+    await sendSubscriptionNotice(c.env, ev);
     return c.json({ ok: true });
   } catch (err) {
     // 500 → Stripe retries the event later. Drop the idempotency record first, otherwise the retry is

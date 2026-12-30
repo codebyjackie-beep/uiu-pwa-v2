@@ -1572,3 +1572,5 @@ export function findNearDuplicateRecipe(candidate: SimilarityRecipe, existing: S
 // ---------------------------------------------------------------------------
 
 export { normalizeRecipeSteps } from "./recipeSteps.js";
+
+export { KEY_SUBSCRIPTION_INFO, PREMIUM_PERKS } from "./subscription.js";
