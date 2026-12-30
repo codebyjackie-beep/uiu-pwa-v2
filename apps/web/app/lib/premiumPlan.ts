@@ -30,9 +30,10 @@ export const KEY_SUBSCRIPTION_INFO: string[] = [
   "Monthly plan: £2.99 every month. Minimum total: £2.99.",
   "Yearly plan: £24.99 every year (about £2.08 a month). Minimum total: £24.99.",
   "The price does not change during a billing period. We will tell you before any price change.",
-  "Cancel any time: Premium page, Manage subscription, or email useitup.uk@gmail.com. No notice period and no cancellation fee.",
+  "Cancel any time: Premium page, Manage or cancel subscription, or email useitup.uk@gmail.com. No notice period and no cancellation fee.",
   "We will email you a reminder at least 7 days before a renewal: every six months on the monthly plan, and before each yearly renewal.",
   "You can cancel for a full refund within 14 days of subscribing, and within 14 days of each yearly renewal.",
+  "For that refund, email useitup.uk@gmail.com. Cancelling on the Premium page does not refund you automatically.",
 ];
 
 export const TRIAL_LINE = `Every new account gets ${PREMIUM_TRIAL_DAYS} days of full Premium. No card needed.`;
