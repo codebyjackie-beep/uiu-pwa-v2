@@ -87,6 +87,26 @@ const PER_ITEM_UNIT_G: Record<string, Record<string, number>> = {
 /** Canonicals whose "slice(s)" lines are priced as one whole piece (see normalizeQty). */
 export const WHOLE_PIECE_SLICE_CANONICALS = new Set(["tomato slices"]);
 
+/**
+ * Garlic is sold by the bulb, so per_unit_count on these canonicals is the £ of one BULB, while recipes count cloves.
+ * Estimate: a UK bulb is ≈ 50 g and a clove ≈ 4-5 g (garlic clove per_item_g is 4), so about 10 cloves per bulb.
+ */
+export const CLOVES_PER_BULB = 10;
+
+/** Exact names only: canonical "cloves" is the spice and must never match. */
+const GARLIC_BULB_PRICED_CANONICALS = new Set(["garlic", "garlic clove"]);
+
+/**
+ * True when a count line on a bulb-priced garlic canonical is counting cloves: the unit says so ("cloves, minced"), or the
+ * unit is bare ("", "large", "each") and the name does ("garlic cloves"). Bare "garlic" is ambiguous and stays one bulb each.
+ */
+function isGarlicCloveCount(countUnit: string, canonicalName: string, rawName: string): boolean {
+  if (!GARLIC_BULB_PRICED_CANONICALS.has(canonicalName)) return false;
+  if (countUnit === "clove" || countUnit === "cloves") return true;
+  if (/\b(bulb|head)s?\b/i.test(rawName)) return false;
+  return /\bcloves?\b/i.test(rawName) || canonicalName === "garlic clove";
+}
+
 export function lookupPerItemUnitG(words: string[], canonicalName: string): number | null {
   for (const word of words) {
     const table = PER_ITEM_UNIT_G[word];
@@ -140,14 +160,29 @@ export function classifyUnit(rawUnit: string | null | undefined): UnitClassifica
 }
 
 export type NormalizeQtyResult =
-  | { normValue: number; normUnit: "g" | "ml" | "pc"; bucket: "metric" | "count"; displayNote?: string }
+  | { normValue: number; normUnit: "g" | "ml" | "pc"; bucket: "metric" | "count"; displayNote?: string; piecesPerPricedUnit?: number }
   | { unpriceable: true; reason: string; rawUnit?: string };
 
+/**
+ * £ per one normUnit of a normalised line. Always use this rather than reading the price doc: the count price can cover
+ * several pieces (a garlic bulb = CLOVES_PER_BULB cloves). normValue stays in whole cloves so shoppers never see "0.3".
+ */
+export function pricePerNormUnit(
+  norm: { bucket: "metric" | "count"; piecesPerPricedUnit?: number },
+  priceDoc: Pick<CanonicalPriceCacheEntry, "per_unit_metric" | "per_unit_count">,
+): number | null {
+  if (norm.bucket === "metric") return priceDoc.per_unit_metric?.value ?? null;
+  const perPiece = priceDoc.per_unit_count?.value;
+  return perPiece == null ? null : perPiece / (norm.piecesPerPricedUnit ?? 1);
+}
+
+/** `rawName` is the ingredient text; it only matters for garlic lines with no clove unit ("3 garlic cloves"). */
 export function normalizeQty(
   quantity: number,
   rawUnit: string,
   canonicalDoc: CanonicalIngredient,
   priceDoc: CanonicalPriceCacheEntry | null | undefined,
+  rawName = "",
 ): NormalizeQtyResult {
   const classified = classifyUnit(rawUnit);
 
@@ -199,6 +234,15 @@ export function normalizeQty(
 
   // count
   if (priceDoc && priceDoc.per_unit_count && priceDoc.per_unit_count.value != null) {
+    if (isGarlicCloveCount(classified.unit, canonicalDoc.canonical_name, rawName)) {
+      return {
+        normValue: quantity,
+        normUnit: "pc",
+        bucket: "count",
+        piecesPerPricedUnit: CLOVES_PER_BULB,
+        displayNote: `${quantity} garlic clove(s) (priced as 1/${CLOVES_PER_BULB} of a bulb each)`,
+      };
+    }
     return { normValue: quantity, normUnit: "pc", bucket: "count" };
   }
   if (canonicalDoc.per_item_g != null) {
@@ -261,12 +305,12 @@ export function priceLine(
     return { priceable: false, rawName, quantity, rawUnit, canonical_name: resolved.canonical_name, reason: "no_price_in_cache", isPantry };
   }
 
-  const norm = normalizeQty(quantity, rawUnit, canonicalDoc, priceDoc);
+  const norm = normalizeQty(quantity, rawUnit, canonicalDoc, priceDoc, rawName);
   if ("unpriceable" in norm) {
     return { priceable: false, rawName, quantity, rawUnit, canonical_name: resolved.canonical_name, reason: norm.reason, isPantry };
   }
 
-  const perUnit = norm.bucket === "count" ? priceDoc.per_unit_count?.value : priceDoc.per_unit_metric?.value;
+  const perUnit = pricePerNormUnit(norm, priceDoc);
   if (perUnit == null) {
     return { priceable: false, rawName, quantity, rawUnit, canonical_name: resolved.canonical_name, reason: "no_price_for_bucket", bucket: norm.bucket, isPantry };
   }

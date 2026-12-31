@@ -8,7 +8,7 @@
 import type { Db, Document } from "mongodb";
 import type { CanonicalIngredient, CanonicalPriceCacheEntry } from "@uiu/shared";
 import { buildAliasIndex, resolve } from "./ingredientResolver";
-import { normalizeQty } from "./recipeCost";
+import { normalizeQty, pricePerNormUnit } from "./recipeCost";
 
 export type FridgeOutcome = "used" | "wasted";
 export const FRIDGE_EVENTS = "fridge_events";
@@ -43,7 +43,7 @@ export function estimateValueWithCanonical(canonicalDoc: Document | null, priceD
     const u = /^pcs?$/i.test(unit.trim()) ? "each" : unit;
     const norm = normalizeQty(quantity, u, canonicalDoc as unknown as CanonicalIngredient, priceDoc as unknown as CanonicalPriceCacheEntry);
     if (!("unpriceable" in norm)) {
-      const per = norm.bucket === "count" ? priceDoc.per_unit_count?.value : priceDoc.per_unit_metric?.value;
+      const per = pricePerNormUnit(norm, priceDoc as unknown as CanonicalPriceCacheEntry);
       if (typeof per === "number" && per > 0) return +(per * norm.normValue).toFixed(2);
     }
   }
