@@ -3,6 +3,7 @@
  *   npx tsx apps/api/src/services/shoppingListPlanSync.test.ts
  */
 import { formatShoppingQuantity } from "@uiu/shared";
+import { priceLine } from "./recipeCost";
 import { mergeContributions, recipeContributions, removeEntryFromItems, type EntryContribution, type ListDoc } from "./shoppingListPlanSync";
 
 let failures = 0;
@@ -26,6 +27,11 @@ const garlic = rc.find((c) => c.key === "garlic");
 check("garlic summed across lines (same pc unit)", garlic?.qty === 3 && garlic.unit === "pc", garlic);
 check("raw unit fallback", rc.find((c) => c.key === "olive oil")?.unit === "tbsp");
 check("no amount -> unit null", rc.find((c) => c.key === "salt")?.unit === null);
+
+// a clove line costs a fraction of a bulb, but the shopping list must still show whole cloves, never "0.3"
+const cloveLine = priceLine({ name: "garlic", quantity: 3, unit: "cloves" }, () => ({ canonical_name: "garlic", method: "exact" }), new Map([["garlic", { canonical_name: "garlic" } as never]]), new Map([["garlic", { per_unit_count: { value: 0.22 }, per_unit_metric: null } as never]]));
+const cloveNeed = recipeContributions([cloveLine as never])[0];
+check("garlic cloves -> whole number on the list", cloveNeed?.qty === 3 && formatShoppingQuantity(cloveNeed.qty, cloveNeed.unit) === "3", cloveNeed);
 
 const mk = (entryId: string, key: string, qty: number, unit: string | null): EntryContribution => ({
   key, text: key, canonicalName: key, unit, qty, isPantry: false, planId: "p1", entryId,
