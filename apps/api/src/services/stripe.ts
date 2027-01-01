@@ -149,6 +149,17 @@ export async function cancelSubscriptionNow(env: StripeEnv, subscriptionId: stri
   }
 }
 
+/** The subscription as Stripe has it now; null if Stripe no longer knows it. */
+export async function retrieveSubscription(env: StripeEnv, subscriptionId: string): Promise<StripeSubscription | null> {
+  if (!/^sub_[A-Za-z0-9]+$/.test(subscriptionId)) throw new StripeError("bad subscription id", 400);
+  try {
+    return (await stripeRequest(env, "GET", `/subscriptions/${subscriptionId}`)) as unknown as StripeSubscription;
+  } catch (err) {
+    if (err instanceof StripeError && err.status === 404) return null;
+    throw err;
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Webhook signature (https://docs.stripe.com/webhooks#verify-manually)
 // ---------------------------------------------------------------------------
@@ -188,6 +199,7 @@ export async function verifyWebhookSignature(rawBody: string, header: string | u
 
 export interface StripeSubscription {
   id: string;
+  created?: number;
   customer: string;
   status: string;
   metadata?: Record<string, string>;

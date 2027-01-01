@@ -24,6 +24,7 @@ import {
   parseEvent,
   periodEndIso,
   priceIdFor,
+  retrieveSubscription,
   verifyWebhookSignature,
   type BillingInterval,
   type StripeEnv,
@@ -116,8 +117,23 @@ billingRouter.post("/portal", requireUser, guestForbidden, async (c) => {
 // Webhook
 // ---------------------------------------------------------------------------
 
-/** Writes premiumUntil only ever forwards, so a late or replayed event cannot shorten access. */
-async function applySubscription(env: BillingEnv, sub: StripeSubscription): Promise<void> {
+/**
+ * True if `sub` must not replace the subscription already on the user: events can arrive late, and an old subscription
+ * must not take over from the one that replaced it.
+ */
+async function isSuperseded(env: BillingEnv, sub: StripeSubscription, storedId: unknown): Promise<boolean> {
+  if (typeof storedId !== "string" || !storedId || storedId === sub.id) return false;
+  if (!isAccessGranting(sub)) return true;
+  const stored = await retrieveSubscription(env, storedId);
+  return stored !== null && isAccessGranting(stored) && (stored.created ?? 0) > (sub.created ?? 0);
+}
+
+/**
+ * Applies what Stripe says NOW, not the event payload, so a late event cannot bring back old state or access.
+ * premiumUntil is only ever written forwards here.
+ */
+async function applySubscription(env: BillingEnv, event: StripeSubscription): Promise<void> {
+  const sub = (await retrieveSubscription(env, event.id)) ?? event;
   const periodEnd = periodEndIso(sub);
   const set: Record<string, unknown> = {
     stripeCustomerId: sub.customer,
@@ -131,14 +147,20 @@ async function applySubscription(env: BillingEnv, sub: StripeSubscription): Prom
   }
   await withDb(env, async (db) => {
     const users = db.collection(USERS);
-    const byCustomer = await users.updateOne({ stripeCustomerId: sub.customer }, update);
-    if (byCustomer.matchedCount > 0) return;
+    const options = { projection: { stripeSubscriptionId: 1 } };
+    let filter: Record<string, string> = { stripeCustomerId: sub.customer };
+    let user = await users.findOne(filter, options);
     const clerkUserId = sub.metadata?.clerkUserId;
-    if (clerkUserId) {
-      await users.updateOne({ clerkUserId }, update);
-    } else {
-      console.error("[uiu-api] stripe subscription with no matching user:", sub.id, sub.status);
+    if (!user && clerkUserId) {
+      filter = { clerkUserId };
+      user = await users.findOne(filter, options);
     }
+    if (!user) {
+      console.error("[uiu-api] stripe subscription with no matching user:", sub.id, sub.status);
+      return;
+    }
+    if (await isSuperseded(env, sub, user.stripeSubscriptionId)) return;
+    await users.updateOne(filter, update);
   });
 }
 
